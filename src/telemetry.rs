@@ -21,7 +21,8 @@ use windows_sys::Win32::System::SystemInformation::{
 };
 use windows_sys::Win32::System::Threading::GetSystemTimes;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextW, IsWindowVisible,
+    EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
+    IsWindowVisible, IsZoomed, GWL_STYLE, WS_CAPTION,
 };
 
 #[allow(dead_code)]
@@ -277,8 +278,12 @@ impl TelemetryCollector {
                     .take(26)
                     .collect();
             }
-            // Check if foreground window fills its monitor (excluding desktop shell)
-            if !title.is_empty() && title != "Program Manager" {
+            // True fullscreen detection only (games/videos): must NOT be a normal maximized window
+            // with a title bar (WS_CAPTION) or IsZoomed == 1.
+            let style = unsafe { GetWindowLongW(fg, GWL_STYLE) } as u32;
+            let is_maximized = unsafe { IsZoomed(fg) } != 0;
+            let has_caption = (style & WS_CAPTION) == WS_CAPTION;
+            if !title.is_empty() && title != "Program Manager" && !is_maximized && !has_caption {
                 let mut wrect: RECT = unsafe { zeroed() };
                 if unsafe { GetWindowRect(fg, &mut wrect) } != 0 {
                     let hmon = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) };

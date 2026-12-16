@@ -8,8 +8,9 @@ use crate::physics::{IslandMode, IslandPhysics};
 use crate::pomodoro::PomodoroTimer;
 use crate::telemetry::SystemSnapshot;
 use crate::theme::{ThemeKind, ThemePalette};
-use fontdue::{Font, FontSettings};
-use std::collections::VecDeque;
+use fontdue::{Font, FontSettings, Metrics};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use tiny_skia::{
     Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, PathBuilder, Pixmap,
@@ -125,6 +126,7 @@ pub struct IslandRenderer {
     font_reg: Font,
     font_bold: Font,
     font_mono: Font,
+    glyph_cache: RefCell<HashMap<(u8, char, u16), (Metrics, Vec<u8>)>>,
 }
 
 fn load_windows_font(candidates: &[&str]) -> Font {
@@ -157,7 +159,28 @@ impl IslandRenderer {
             font_reg,
             font_bold,
             font_mono,
+            glyph_cache: RefCell::new(HashMap::with_capacity(512)),
         }
+    }
+
+    fn font_id(&self, font: &Font) -> u8 {
+        if std::ptr::eq(font, &self.font_reg) {
+            0
+        } else if std::ptr::eq(font, &self.font_bold) {
+            1
+        } else {
+            2
+        }
+    }
+
+    fn with_glyph<F>(&self, font: &Font, ch: char, px: f32, mut f: F)
+    where
+        F: FnMut(&Metrics, &[u8]),
+    {
+        let key = (self.font_id(font), ch, (px * 10.0).round() as u16);
+        let mut cache = self.glyph_cache.borrow_mut();
+        let entry = cache.entry(key).or_insert_with(|| font.rasterize(ch, px));
+        f(&entry.0, &entry.1);
     }
 
     pub fn render(
@@ -1128,8 +1151,9 @@ impl IslandRenderer {
     fn measure_text(&self, font: &Font, px: f32, text: &str) -> f32 {
         let mut width = 0.0f32;
         for ch in text.chars() {
-            let (metrics, _) = font.rasterize(ch, px);
-            width += metrics.advance_width;
+            self.with_glyph(font, ch, px, |metrics, _| {
+                width += metrics.advance_width;
+            });
         }
         width
     }
@@ -1157,33 +1181,34 @@ impl IslandRenderer {
         let mut cursor_x = start_x;
 
         for ch in text.chars() {
-            let (metrics, bitmap) = font.rasterize(ch, px);
-            let gx0 = (cursor_x.round() as i32) + metrics.xmin;
-            let gy0 = (baseline.round() as i32) - (metrics.height as i32) - metrics.ymin;
+            self.with_glyph(font, ch, px, |metrics, bitmap| {
+                let gx0 = (cursor_x.round() as i32) + metrics.xmin;
+                let gy0 = (baseline.round() as i32) - (metrics.height as i32) - metrics.ymin;
 
-            for row in 0..metrics.height {
-                let dy = gy0 + row as i32;
-                if dy < 0 || dy >= ph {
-                    continue;
-                }
-                for col in 0..metrics.width {
-                    let dx = gx0 + col as i32;
-                    if dx < 0 || dx >= pw {
+                for row in 0..metrics.height {
+                    let dy = gy0 + row as i32;
+                    if dy < 0 || dy >= ph {
                         continue;
                     }
-                    let cov = (bitmap[row * metrics.width + col] as f32 / 255.0) * ca;
-                    if cov <= 0.004 {
-                        continue;
+                    for col in 0..metrics.width {
+                        let dx = gx0 + col as i32;
+                        if dx < 0 || dx >= pw {
+                            continue;
+                        }
+                        let cov = (bitmap[row * metrics.width + col] as f32 / 255.0) * ca;
+                        if cov <= 0.004 {
+                            continue;
+                        }
+                        let idx = ((dy * pw + dx) * 4) as usize;
+                        let inv = 1.0 - cov;
+                        data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
+                        data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
+                        data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
+                        data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
                     }
-                    let idx = ((dy * pw + dx) * 4) as usize;
-                    let inv = 1.0 - cov;
-                    data[idx] = (cr * cov + data[idx] as f32 * inv).min(255.0) as u8;
-                    data[idx + 1] = (cg * cov + data[idx + 1] as f32 * inv).min(255.0) as u8;
-                    data[idx + 2] = (cb * cov + data[idx + 2] as f32 * inv).min(255.0) as u8;
-                    data[idx + 3] = (255.0 * cov + data[idx + 3] as f32 * inv).min(255.0) as u8;
                 }
-            }
-            cursor_x += metrics.advance_width;
+                cursor_x += metrics.advance_width;
+            });
         }
     }
 }

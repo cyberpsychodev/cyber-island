@@ -175,6 +175,10 @@ impl AppState {
         lx >= ox && lx <= ox + w && ly >= oy && ly <= oy + h
     }
 
+    fn telemetry_media_active(&self) -> bool {
+        self.snapshot.media_title.is_some()
+    }
+
     fn render_and_present(&mut self) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
@@ -232,6 +236,11 @@ impl AppState {
             }
         }
 
+        // Also reveal instantly if user moves mouse to the top edge of the monitor
+        if self.mode == IslandMode::Hidden && pt.y <= mon.top + 6 {
+            self.set_mode(IslandMode::Compact);
+        }
+
         // Smart click-outside auto-collapse when Expanded (Spotlight/Raycast feel)
         let inside = self.is_point_inside_pill(self.mouse_x, self.mouse_y);
         if self.mode == IslandMode::Expanded && !inside && !self.dragging {
@@ -253,7 +262,18 @@ impl AppState {
             }
         }
 
-        self.physics.step(dt);
+        let active_anim = self.physics.step(dt);
+        let needs_present = active_anim
+            || self.mode == IslandMode::Eyedropper
+            || self.stopwatch.running
+            || self.telemetry_media_active()
+            || self.hovered_pill
+            || self.mode == IslandMode::Expanded
+            || self.mode == IslandMode::Toast
+            || (now.duration_since(self.start_time).as_millis() % 250 < 20);
+        if !needs_present {
+            return;
+        }
 
         let anim_time = now.duration_since(self.start_time).as_secs_f32();
         let render_state = RenderState {
