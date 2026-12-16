@@ -25,6 +25,7 @@ pub struct AppConfig {
     pub keep_awake: bool,
     pub dnd_mode: bool,
     pub eco_mode: bool,
+    pub opacity_level: u8, // 0 = 100%, 1 = 92%, 2 = 82%
     pub tz_index: usize,
     pub starred_tools: Vec<String>,
     pub stats_clips: u64,
@@ -45,12 +46,13 @@ impl Default for AppConfig {
             keep_awake: false,
             dnd_mode: false,
             eco_mode: false,
+            opacity_level: 0,
             tz_index: 0,
             starred_tools: vec![
+                "pin".to_string(),
                 "snip".to_string(),
                 "picker".to_string(),
                 "terminal".to_string(),
-                "awake".to_string(),
             ],
             stats_clips: 0,
             stats_focus_sessions: 0,
@@ -72,6 +74,35 @@ impl AppConfig {
 
     pub fn notes_path() -> PathBuf {
         Self::app_dir().join("notes.txt")
+    }
+
+    pub fn clipboard_path() -> PathBuf {
+        Self::app_dir().join("clipboard.json")
+    }
+
+    pub fn opacity_factor(&self) -> f32 {
+        match self.opacity_level % 3 {
+            1 => 0.92,
+            2 => 0.82,
+            _ => 1.0,
+        }
+    }
+
+    pub fn load_clipboard() -> Vec<String> {
+        fs::read_to_string(Self::clipboard_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_clipboard(items: &[String]) {
+        let path = Self::clipboard_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string(items) {
+            let _ = fs::write(path, json);
+        }
     }
 
     pub fn load() -> Self {

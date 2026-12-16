@@ -1,18 +1,22 @@
-//! cyber-island v2.0.0 — Ultra-fast native Rust Dynamic Island for Windows 10 & 11.
-//! Minimal matte-obsidian editorial design inspired by Riftroam V3 / Linear / Raycast.
+//! cyber-island v2.1.0 — Ultra-fast native Rust Dynamic Island for Windows 10 & 11.
+//! Zero-allocation persistent-DIB 120 FPS renderer, off-thread Win32 telemetry,
+//! 8 high-contrast OLED-matte themes, Core Audio volume slider, and 52 native features.
 //! Crafted by cyberpsychodev.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod audio;
 mod config;
 mod extras;
 mod physics;
 mod pomodoro;
+mod powertools;
 mod renderer;
 mod telemetry;
 mod theme;
 
+use crate::audio::AudioControl;
 use crate::config::{set_startup_enabled, AppConfig};
 use crate::extras::{
     apply_keep_awake, eval_math, launch_task_manager, launch_windows_settings, sample_screen_color,
@@ -20,6 +24,10 @@ use crate::extras::{
 };
 use crate::physics::{IslandMode, IslandPhysics};
 use crate::pomodoro::PomodoroTimer;
+use crate::powertools::{
+    empty_recycle_bin, is_caps_lock_on, launch_quick_app, local_lan_ip, start_weather_watcher,
+    toggle_pin_active_window, QUICK_APPS,
+};
 use crate::renderer::{
     ExpandedTab, FocusField, HitBox, IslandRenderer, RenderState, UiAction, ALL_TOOLS,
 };
@@ -27,11 +35,14 @@ use crate::telemetry::{enumerate_monitors, MonitorRect, SystemSnapshot, Telemetr
 use std::collections::VecDeque;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+    HBITMAP, HDC,
 };
 use windows_sys::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
@@ -42,7 +53,7 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, VK_BACK, VK_CONTROL,
-    VK_ESCAPE, VK_K, VK_LBUTTON, VK_RETURN, VK_SPACE,
+    VK_ESCAPE, VK_K, VK_LBUTTON, VK_RETURN, VK_SPACE, VK_T,
 };
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -63,21 +74,105 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const CANVAS_W: u32 = 576;
 const CANVAS_H: u32 = 340;
 const TIMER_FRAME: usize = 1;
-const TIMER_TELEMETRY: usize = 2;
+const TIMER_POLL: usize = 2;
+
 const HOTKEY_TOGGLE_ID: i32 = 0xC7B3;
+const HOTKEY_SEARCH_ID: i32 = 0xC7B4;
+const HOTKEY_PIN_ID: i32 = 0xC7B5;
 const WM_TRAY_ICON: u32 = WM_APP + 1;
 
 const MENU_TOGGLE: usize = 1001;
-const MENU_THEME: usize = 1002;
-const MENU_AWAKE: usize = 1003;
-const MENU_DND: usize = 1004;
-const MENU_AUTOHIDE: usize = 1005;
-const MENU_STARTUP: usize = 1006;
-const MENU_CENTER: usize = 1007;
-const MENU_EXIT: usize = 1008;
+const MENU_SEARCH: usize = 1002;
+const MENU_PIN: usize = 1003;
+const MENU_THEME: usize = 1004;
+const MENU_AWAKE: usize = 1005;
+const MENU_DND: usize = 1006;
+const MENU_AUTOHIDE: usize = 1007;
+const MENU_STARTUP: usize = 1008;
+const MENU_CENTER: usize = 1009;
+const MENU_EXIT: usize = 1010;
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Persistent reusable 32-bit premultiplied BGRA DIB surface.
+/// Eliminates CreateDIBSection / DeleteObject per frame for ultra-low RAM and 144Hz zero-jank presentation.
+struct LayeredSurface {
+    w: i32,
+    h: i32,
+    mem_dc: HDC,
+    bitmap: HBITMAP,
+    bits: *mut u8,
+    byte_len: usize,
+}
+
+impl LayeredSurface {
+    fn new(w: u32, h: u32) -> Self {
+        unsafe {
+            let screen_dc = GetDC(null_mut());
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let mut bmi: BITMAPINFO = zeroed();
+            bmi.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32), // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            };
+            let mut bits: *mut core::ffi::c_void = null_mut();
+            let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            SelectObject(mem_dc, bitmap);
+            ReleaseDC(null_mut(), screen_dc);
+            Self {
+                w: w as i32,
+                h: h as i32,
+                mem_dc,
+                bitmap,
+                bits: bits as *mut u8,
+                byte_len: (w * h * 4) as usize,
+            }
+        }
+    }
+
+    fn buffer_mut(&mut self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.byte_len) }
+    }
+
+    fn present(&self, hwnd: HWND) {
+        unsafe {
+            let screen_dc = GetDC(null_mut());
+            let size = SIZE { cx: self.w, cy: self.h };
+            let pt_src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            UpdateLayeredWindow(hwnd, screen_dc, null(), &size, self.mem_dc, &pt_src, 0, &blend, ULW_ALPHA);
+            ReleaseDC(null_mut(), screen_dc);
+        }
+    }
+}
+
+impl Drop for LayeredSurface {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.bitmap.is_null() {
+                DeleteObject(self.bitmap);
+            }
+            if !self.mem_dc.is_null() {
+                DeleteDC(self.mem_dc);
+            }
+        }
+    }
 }
 
 struct AppState {
@@ -89,16 +184,27 @@ struct AppState {
     search_query: String,
     notes_text: String,
     physics: IslandPhysics,
-    telemetry_collector: TelemetryCollector,
+    shared_snapshot: Arc<Mutex<SystemSnapshot>>,
+    shared_tz: Arc<AtomicUsize>,
+    stop_flag: Arc<AtomicBool>,
     snapshot: SystemSnapshot,
+    audio: AudioControl,
+    volume_pct: u8,
+    volume_muted: bool,
+    weather_slot: Arc<Mutex<Option<String>>>,
+    weather_cached: Option<String>,
+    local_ip: String,
+    last_caps_lock: bool,
     pomodoro: PomodoroTimer,
     stopwatch: Stopwatch,
     renderer: IslandRenderer,
+    surface: LayeredSurface,
     monitors: Vec<MonitorRect>,
     clipboard_history: VecDeque<String>,
     hit_boxes: Vec<HitBox>,
     toast_title: Option<String>,
     toast_sub: Option<String>,
+    toast_progress: Option<f32>,
     toast_until: Option<Instant>,
     eyedropper_rgb: (u8, u8, u8),
     eyedropper_hex: String,
@@ -108,22 +214,33 @@ struct AppState {
     start_time: Instant,
     mouse_x: f32,
     mouse_y: f32,
+    last_mouse_x: f32,
+    last_mouse_y: f32,
     hovered_pill: bool,
     dragging: bool,
     drag_start_cursor_x: i32,
     drag_start_offset_x: i32,
     drag_moved: bool,
     last_clip_ignore: Option<String>,
+    dirty: bool,
 }
 
 impl AppState {
-    fn show_toast(&mut self, title: impl Into<String>, sub: impl Into<String>, secs: u64) {
+    fn show_toast(
+        &mut self,
+        title: impl Into<String>,
+        sub: impl Into<String>,
+        progress: Option<f32>,
+        secs: u64,
+    ) {
         if self.config.dnd_mode {
             return;
         }
         self.toast_title = Some(title.into());
         self.toast_sub = Some(sub.into());
+        self.toast_progress = progress;
         self.toast_until = Some(Instant::now() + Duration::from_secs(secs));
+        self.dirty = true;
         if self.mode != IslandMode::Expanded && self.mode != IslandMode::Eyedropper {
             self.set_mode(IslandMode::Toast);
         }
@@ -133,6 +250,7 @@ impl AppState {
         if self.mode != mode {
             self.mode = mode;
             self.physics.set_mode(mode);
+            self.dirty = true;
             if mode == IslandMode::Expanded {
                 self.expanded_at = Some(Instant::now());
             } else {
@@ -143,7 +261,7 @@ impl AppState {
     }
 
     fn sync_frame_timer(&self) {
-        let interval = if self.config.eco_mode { 33 } else { 8 };
+        let interval = if self.config.eco_mode { 33 } else { 7 };
         unsafe {
             SetTimer(self.hwnd, TIMER_FRAME, interval, None);
         }
@@ -175,8 +293,9 @@ impl AppState {
         lx >= ox && lx <= ox + w && ly >= oy && ly <= oy + h
     }
 
-    fn telemetry_media_active(&self) -> bool {
-        self.snapshot.media_title.is_some()
+    fn save_clipboard_disk(&self) {
+        let vec: Vec<String> = self.clipboard_history.iter().cloned().collect();
+        AppConfig::save_clipboard(&vec);
     }
 
     fn render_and_present(&mut self) {
@@ -190,6 +309,8 @@ impl AppState {
                 self.toast_until = None;
                 self.toast_title = None;
                 self.toast_sub = None;
+                self.toast_progress = None;
+                self.dirty = true;
                 if self.mode == IslandMode::Toast {
                     self.set_mode(if self.hovered_pill {
                         IslandMode::Hover
@@ -204,7 +325,20 @@ impl AppState {
         if self.pomodoro.tick() {
             self.config.stats_focus_sessions += 1;
             self.config.save();
-            self.show_toast("Focus session complete", "Nice work — take a short break.", 5);
+            self.dirty = true;
+            self.show_toast("Focus session complete", "Nice work — take a short break.", None, 5);
+        }
+
+        // CapsLock HUD detection (edge-triggered, zero overhead)
+        let caps_now = is_caps_lock_on();
+        if caps_now != self.last_caps_lock {
+            self.last_caps_lock = caps_now;
+            self.show_toast(
+                if caps_now { "Caps Lock ON" } else { "Caps Lock OFF" },
+                if caps_now { "Uppercase typing active" } else { "Normal case restored" },
+                None,
+                2,
+            );
         }
 
         // Cursor position relative to island canvas
@@ -219,11 +353,22 @@ impl AppState {
         self.mouse_x = (pt.x - win_x) as f32;
         self.mouse_y = (pt.y - win_y) as f32;
 
-        // Eyedropper live color sampling & global click capture
+        if (self.mouse_x - self.last_mouse_x).abs() > 0.5 || (self.mouse_y - self.last_mouse_y).abs() > 0.5 {
+            self.last_mouse_x = self.mouse_x;
+            self.last_mouse_y = self.mouse_y;
+            if self.mode == IslandMode::Expanded || self.mode == IslandMode::Eyedropper {
+                self.dirty = true;
+            }
+        }
+
+        // Eyedropper live sampling & click-to-copy
         if self.mode == IslandMode::Eyedropper {
             let (r, g, b, hex) = sample_screen_color(pt.x, pt.y);
-            self.eyedropper_rgb = (r, g, b);
-            self.eyedropper_hex = hex.clone();
+            if (r, g, b) != self.eyedropper_rgb {
+                self.eyedropper_rgb = (r, g, b);
+                self.eyedropper_hex = hex.clone();
+                self.dirty = true;
+            }
             let armed_ok = self
                 .eyedropper_armed_at
                 .map(|t| now.duration_since(t) > Duration::from_millis(320))
@@ -232,16 +377,16 @@ impl AppState {
                 self.last_clip_ignore = Some(hex.clone());
                 actions::write_clipboard_text(&hex);
                 self.set_mode(IslandMode::Compact);
-                self.show_toast("Color copied", format!("{}  ·  RGB({}, {}, {})", hex, r, g, b), 3);
+                self.show_toast("Color copied", format!("{} · RGB({}, {}, {})", hex, r, g, b), None, 3);
             }
         }
 
-        // Also reveal instantly if user moves mouse to the top edge of the monitor
+        // Reveal if mouse touches top screen edge while hidden
         if self.mode == IslandMode::Hidden && pt.y <= mon.top + 6 {
             self.set_mode(IslandMode::Compact);
         }
 
-        // Smart click-outside auto-collapse when Expanded (Spotlight/Raycast feel)
+        // Smart click-outside auto-collapse when Expanded
         let inside = self.is_point_inside_pill(self.mouse_x, self.mouse_y);
         if self.mode == IslandMode::Expanded && !inside && !self.dragging {
             let ready = self
@@ -255,6 +400,7 @@ impl AppState {
 
         if inside != self.hovered_pill {
             self.hovered_pill = inside;
+            self.dirty = true;
             if self.mode == IslandMode::Compact && inside {
                 self.set_mode(IslandMode::Hover);
             } else if self.mode == IslandMode::Hover && !inside {
@@ -263,17 +409,15 @@ impl AppState {
         }
 
         let active_anim = self.physics.step(dt);
-        let needs_present = active_anim
-            || self.mode == IslandMode::Eyedropper
+        let continuous = active_anim
             || self.stopwatch.running
-            || self.telemetry_media_active()
-            || self.hovered_pill
-            || self.mode == IslandMode::Expanded
-            || self.mode == IslandMode::Toast
-            || (now.duration_since(self.start_time).as_millis() % 250 < 20);
-        if !needs_present {
+            || self.snapshot.media_title.is_some()
+            || self.mode == IslandMode::Eyedropper;
+
+        if !self.dirty && !continuous {
             return;
         }
+        self.dirty = false;
 
         let anim_time = now.duration_since(self.start_time).as_secs_f32();
         let render_state = RenderState {
@@ -290,6 +434,11 @@ impl AppState {
             clipboard_history: &self.clipboard_history,
             toast_title: self.toast_title.as_deref(),
             toast_sub: self.toast_sub.as_deref(),
+            toast_progress: self.toast_progress,
+            volume_pct: self.volume_pct,
+            volume_muted: self.volume_muted,
+            weather_str: self.weather_cached.as_deref(),
+            local_ip: &self.local_ip,
             eyedropper_rgb: self.eyedropper_rgb,
             eyedropper_hex: &self.eyedropper_hex,
             anim_time,
@@ -298,15 +447,61 @@ impl AppState {
             monitor_count: self.monitors.len(),
         };
 
-        let (bgra, hits) = self.renderer.render(CANVAS_W, CANVAS_H, &render_state);
+        let hits = self.renderer.render_into(self.surface.buffer_mut(), &render_state);
         self.hit_boxes = hits;
-        present_layered_window(self.hwnd, CANVAS_W as i32, CANVAS_H as i32, &bgra);
+        self.surface.present(self.hwnd);
+    }
+
+    fn pull_background_data(&mut self) {
+        if let Ok(guard) = self.shared_snapshot.try_lock() {
+            self.snapshot = guard.clone();
+            self.dirty = true;
+        }
+        if let Ok(guard) = self.weather_slot.try_lock() {
+            if *guard != self.weather_cached {
+                self.weather_cached = guard.clone();
+                self.dirty = true;
+            }
+        }
+        if let Some((vol, muted)) = self.audio.get_state() {
+            if vol != self.volume_pct || muted != self.volume_muted {
+                self.volume_pct = vol;
+                self.volume_muted = muted;
+                self.dirty = true;
+            }
+        }
+        if self.config.fullscreen_auto_hide && self.mode != IslandMode::Eyedropper {
+            if self.snapshot.fullscreen_active && self.mode != IslandMode::Hidden {
+                self.set_mode(IslandMode::Hidden);
+            } else if !self.snapshot.fullscreen_active && self.mode == IslandMode::Hidden {
+                self.set_mode(IslandMode::Compact);
+            }
+        }
     }
 
     fn run_tool_by_id(&mut self, id: &str) {
         self.search_query.clear();
         self.focus = FocusField::None;
+        self.dirty = true;
+
+        if id.starts_with("app:") {
+            launch_quick_app(id);
+            self.set_mode(IslandMode::Compact);
+            return;
+        }
+
         match id {
+            "pin" => {
+                self.set_mode(IslandMode::Compact);
+                if let Some((title, pinned)) = toggle_pin_active_window(self.hwnd) {
+                    self.show_toast(
+                        if pinned { "Pinned Always-On-Top" } else { "Unpinned Window" },
+                        title,
+                        None,
+                        3,
+                    );
+                }
+            }
             "snip" => {
                 self.set_mode(IslandMode::Compact);
                 actions::trigger_screenshot_snip();
@@ -325,7 +520,26 @@ impl AppState {
                 self.config.save();
                 self.show_toast(
                     "Keep Awake",
-                    if self.config.keep_awake { "Display sleep prevented" } else { "Normal power schedule restored" },
+                    if self.config.keep_awake { "Display sleep prevented" } else { "Normal sleep restored" },
+                    None,
+                    2,
+                );
+            }
+            "ip" => {
+                let ip = local_lan_ip();
+                self.local_ip = ip.clone();
+                self.last_clip_ignore = Some(ip.clone());
+                actions::write_clipboard_text(&ip);
+                self.set_mode(IslandMode::Compact);
+                self.show_toast("Local LAN IP Copied", ip, None, 3);
+            }
+            "recycle" => {
+                let ok = empty_recycle_bin();
+                self.set_mode(IslandMode::Compact);
+                self.show_toast(
+                    "Recycle Bin",
+                    if ok { "Recycle Bin emptied cleanly" } else { "Already empty" },
+                    None,
                     2,
                 );
             }
@@ -341,14 +555,13 @@ impl AppState {
                 self.set_mode(IslandMode::Compact);
                 trigger_sleep();
             }
-            "lock" => {
-                actions::lock_workstation();
-            }
+            "lock" => actions::lock_workstation(),
             _ => {}
         }
     }
 
     fn handle_ui_action(&mut self, action: UiAction) {
+        self.dirty = true;
         match action {
             UiAction::SwitchTab(t) => {
                 self.tab = t;
@@ -356,15 +569,11 @@ impl AppState {
             }
             UiAction::FocusSearch => {
                 self.focus = FocusField::Search;
-                unsafe {
-                    SetForegroundWindow(self.hwnd);
-                }
+                unsafe { SetForegroundWindow(self.hwnd); }
             }
             UiAction::FocusNotes => {
                 self.focus = FocusField::Notes;
-                unsafe {
-                    SetForegroundWindow(self.hwnd);
-                }
+                unsafe { SetForegroundWindow(self.hwnd); }
             }
             UiAction::ClearSearch => {
                 self.search_query.clear();
@@ -375,14 +584,29 @@ impl AppState {
                 actions::write_clipboard_text(&val);
                 self.search_query.clear();
                 self.set_mode(IslandMode::Compact);
-                self.show_toast("Copied result", val, 2);
+                self.show_toast("Copied result", val, None, 2);
             }
             UiAction::MediaPrev => actions::media_prev(),
             UiAction::MediaPlayPause => actions::media_play_pause(),
             UiAction::MediaNext => actions::media_next(),
+            UiAction::SetVolume(pct) => {
+                if self.audio.set_scalar(pct as f32 / 100.0) {
+                    self.volume_pct = pct;
+                    self.volume_muted = false;
+                }
+            }
+            UiAction::ToggleMute => {
+                if let Some((vol, muted)) = self.audio.toggle_mute() {
+                    self.volume_pct = vol;
+                    self.volume_muted = muted;
+                } else {
+                    actions::volume_mute();
+                }
+            }
             UiAction::PomodoroToggle => self.pomodoro.toggle(),
             UiAction::PomodoroPlus5 => self.pomodoro.add_five_minutes(),
             UiAction::PomodoroReset => self.pomodoro.reset(),
+            UiAction::PomodoroPreset(mins) => self.pomodoro.set_minutes(mins),
             UiAction::StopwatchToggle => self.stopwatch.toggle(),
             UiAction::StopwatchLap => self.stopwatch.lap(),
             UiAction::StopwatchReset => self.stopwatch.reset(),
@@ -393,21 +617,25 @@ impl AppState {
             UiAction::CopySymbol(sym) => {
                 self.last_clip_ignore = Some(sym.clone());
                 actions::write_clipboard_text(&sym);
-                self.show_toast("Copied glyph", sym, 2);
+                self.show_toast("Copied glyph", sym, None, 2);
             }
             UiAction::CopyClip(idx) => {
                 if let Some(txt) = self.clipboard_history.get(idx).cloned() {
                     self.last_clip_ignore = Some(txt.clone());
                     actions::write_clipboard_text(&txt);
                     self.set_mode(IslandMode::Compact);
-                    self.show_toast("Restored from Vault", txt, 2);
+                    self.show_toast("Restored from Vault", txt, None, 2);
                 }
+            }
+            UiAction::ClearClipboard => {
+                self.clipboard_history.clear();
+                self.save_clipboard_disk();
             }
             UiAction::CopyNotes => {
                 let txt = self.notes_text.clone();
                 self.last_clip_ignore = Some(txt.clone());
                 actions::write_clipboard_text(&txt);
-                self.show_toast("Scratchpad copied", "Note copied to clipboard", 2);
+                self.show_toast("Scratchpad copied", "Note copied to clipboard", None, 2);
             }
             UiAction::ClearNotes => {
                 self.notes_text.clear();
@@ -442,6 +670,10 @@ impl AppState {
                     self.config.save();
                 }
             }
+            UiAction::CycleOpacity => {
+                self.config.opacity_level = (self.config.opacity_level + 1) % 3;
+                self.config.save();
+            }
             UiAction::SetTheme(t) => {
                 self.config.theme = t;
                 self.config.save();
@@ -455,8 +687,8 @@ impl AppState {
             }
             UiAction::CycleTimezone => {
                 self.config.tz_index = (self.config.tz_index + 1) % WORLD_ZONES.len();
+                self.shared_tz.store(self.config.tz_index, Ordering::Relaxed);
                 self.config.save();
-                self.snapshot = self.telemetry_collector.sample(self.hwnd, self.config.tz_index);
             }
             UiAction::SnapCenter => {
                 self.config.offset_x = 0;
@@ -465,51 +697,6 @@ impl AppState {
             }
             UiAction::Collapse => self.set_mode(IslandMode::Compact),
         }
-    }
-}
-
-fn present_layered_window(hwnd: HWND, w: i32, h: i32, bgra: &[u8]) {
-    unsafe {
-        let screen_dc = GetDC(null_mut());
-        let mem_dc = CreateCompatibleDC(screen_dc);
-
-        let mut bmi: BITMAPINFO = zeroed();
-        bmi.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            biSizeImage: 0,
-            biXPelsPerMeter: 0,
-            biYPelsPerMeter: 0,
-            biClrUsed: 0,
-            biClrImportant: 0,
-        };
-
-        let mut bits: *mut core::ffi::c_void = null_mut();
-        let hbitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if !hbitmap.is_null() && !bits.is_null() {
-            std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
-            let old = SelectObject(mem_dc, hbitmap);
-
-            let size = SIZE { cx: w, cy: h };
-            let pt_src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: 255,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-
-            UpdateLayeredWindow(hwnd, screen_dc, null(), &size, mem_dc, &pt_src, 0, &blend, ULW_ALPHA);
-            SelectObject(mem_dc, old);
-            DeleteObject(hbitmap);
-        }
-
-        DeleteDC(mem_dc);
-        ReleaseDC(null_mut(), screen_dc);
     }
 }
 
@@ -522,7 +709,7 @@ fn add_tray_icon(hwnd: HWND) {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY_ICON;
         nid.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
-        let tip = to_wide("cyber-island v2.0 — Dynamic Island (cyberpsychodev)");
+        let tip = to_wide("cyber-island v2.1 — Dynamic Island (cyberpsychodev)");
         for (i, &ch) in tip.iter().take(nid.szTip.len() - 1).enumerate() {
             nid.szTip[i] = ch;
         }
@@ -548,7 +735,9 @@ fn show_tray_menu(hwnd: HWND, state: &AppState) {
             AppendMenuW(menu, MF_STRING, id, w.as_ptr());
         };
         append(MENU_TOGGLE, if state.mode == IslandMode::Expanded { "Collapse Island" } else { "Expand Island (Ctrl+Alt+Space)" });
-        append(MENU_THEME, &format!("Theme: {}", state.config.theme.name()));
+        append(MENU_SEARCH, "Command Palette (Ctrl+Alt+K)");
+        append(MENU_PIN, "Pin Active Window On Top (Ctrl+Alt+T)");
+        append(MENU_THEME, &format!("Next Theme ({})", state.config.theme.name()));
         append(MENU_AWAKE, if state.config.keep_awake { "Keep Awake: ON" } else { "Keep Awake: OFF" });
         append(MENU_DND, if state.config.dnd_mode { "Do Not Disturb: ON" } else { "Do Not Disturb: OFF" });
         append(MENU_AUTOHIDE, if state.config.fullscreen_auto_hide { "Fullscreen Auto-Hide: ON" } else { "Fullscreen Auto-Hide: OFF" });
@@ -576,21 +765,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_TIMER => {
             if wparam == TIMER_FRAME {
                 state.render_and_present();
-            } else if wparam == TIMER_TELEMETRY {
-                state.snapshot = state.telemetry_collector.sample(hwnd, state.config.tz_index);
-                if state.config.fullscreen_auto_hide && state.mode != IslandMode::Eyedropper {
-                    if state.snapshot.fullscreen_active && state.mode != IslandMode::Hidden {
-                        state.set_mode(IslandMode::Hidden);
-                    } else if !state.snapshot.fullscreen_active && state.mode == IslandMode::Hidden {
-                        state.set_mode(IslandMode::Compact);
-                    }
-                }
+            } else if wparam == TIMER_POLL {
+                state.pull_background_data();
             }
             0
         }
         WM_KEYDOWN => {
             let vk = (wparam & 0xFFFF) as u16;
             let ctrl = (GetAsyncKeyState(VK_CONTROL as i32) & (0x8000u16 as i16)) != 0;
+            state.dirty = true;
             if vk == VK_ESCAPE {
                 if state.mode == IslandMode::Eyedropper {
                     state.set_mode(IslandMode::Compact);
@@ -618,6 +801,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         let ql = q.to_lowercase();
                         if let Some(tool) = ALL_TOOLS.iter().find(|t| t.label.to_lowercase().contains(&ql) || t.id.contains(&ql)) {
                             state.run_tool_by_id(tool.id);
+                        } else if let Some(app) = QUICK_APPS.iter().find(|a| a.label.to_lowercase().contains(&ql) || a.id.contains(&ql)) {
+                            state.run_tool_by_id(app.id);
                         }
                     }
                 } else if state.focus == FocusField::Notes {
@@ -630,6 +815,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_CHAR => {
             if let Some(ch) = char::from_u32(wparam as u32) {
                 if !ch.is_control() {
+                    state.dirty = true;
                     if state.focus == FocusField::Search {
                         if state.search_query.len() < 48 {
                             state.search_query.push(ch);
@@ -694,29 +880,69 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             0
         }
         WM_MBUTTONDOWN => {
-            actions::volume_mute();
-            state.show_toast("Audio", "Toggled system mute", 2);
+            if let Some((vol, muted)) = state.audio.toggle_mute() {
+                state.volume_pct = vol;
+                state.volume_muted = muted;
+                state.show_toast(
+                    if muted { "Audio Muted" } else { "Audio Unmuted" },
+                    format!("{}%", vol),
+                    Some(if muted { 0.0 } else { vol as f32 / 100.0 }),
+                    2,
+                );
+            } else {
+                actions::volume_mute();
+                state.show_toast("Audio", "Toggled mute", None, 2);
+            }
             0
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16;
-            if delta > 0 {
+            let step = if delta > 0 { 4 } else { -4 };
+            if let Some((vol, muted)) = state.audio.step_volume(step) {
+                state.volume_pct = vol;
+                state.volume_muted = muted;
+                state.show_toast(
+                    "Volume",
+                    format!("{}%", vol),
+                    Some(vol as f32 / 100.0),
+                    2,
+                );
+            } else if delta > 0 {
                 actions::volume_up();
-                state.show_toast("Volume Up", "System master volume increased", 2);
+                state.show_toast("Volume Up", "Master volume increased", None, 2);
             } else {
                 actions::volume_down();
-                state.show_toast("Volume Down", "System master volume decreased", 2);
+                state.show_toast("Volume Down", "Master volume decreased", None, 2);
             }
             0
         }
         WM_HOTKEY => {
-            if wparam as i32 == HOTKEY_TOGGLE_ID {
-                if state.mode == IslandMode::Expanded {
-                    state.set_mode(IslandMode::Compact);
-                } else {
+            match wparam as i32 {
+                HOTKEY_TOGGLE_ID => {
+                    if state.mode == IslandMode::Expanded {
+                        state.set_mode(IslandMode::Compact);
+                    } else {
+                        state.set_mode(IslandMode::Expanded);
+                        SetForegroundWindow(hwnd);
+                    }
+                }
+                HOTKEY_SEARCH_ID => {
                     state.set_mode(IslandMode::Expanded);
+                    state.focus = FocusField::Search;
+                    state.search_query.clear();
                     SetForegroundWindow(hwnd);
                 }
+                HOTKEY_PIN_ID => {
+                    if let Some((title, pinned)) = toggle_pin_active_window(hwnd) {
+                        state.show_toast(
+                            if pinned { "Pinned Always-On-Top" } else { "Unpinned Window" },
+                            title,
+                            None,
+                            3,
+                        );
+                    }
+                }
+                _ => {}
             }
             0
         }
@@ -733,7 +959,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         }
                         state.config.stats_clips += 1;
                         state.config.save();
-                        state.show_toast("Saved to Vault", trimmed, 2);
+                        state.save_clipboard_disk();
+                        state.show_toast("Saved to Vault", trimmed, None, 2);
                     }
                 }
             }
@@ -763,6 +990,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         SetForegroundWindow(hwnd);
                     }
                 }
+                MENU_SEARCH => {
+                    state.set_mode(IslandMode::Expanded);
+                    state.focus = FocusField::Search;
+                    SetForegroundWindow(hwnd);
+                }
+                MENU_PIN => state.run_tool_by_id("pin"),
                 MENU_THEME => {
                     let next = state.config.theme.next();
                     state.handle_ui_action(UiAction::SetTheme(next));
@@ -780,9 +1013,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             0
         }
         WM_DESTROY => {
+            state.stop_flag.store(true, Ordering::Relaxed);
             apply_keep_awake(false);
             RemoveClipboardFormatListener(hwnd);
             UnregisterHotKey(hwnd, HOTKEY_TOGGLE_ID);
+            UnregisterHotKey(hwnd, HOTKEY_SEARCH_ID);
+            UnregisterHotKey(hwnd, HOTKEY_PIN_ID);
             remove_tray_icon(hwnd);
             PostQuitMessage(0);
             0
@@ -799,7 +1035,6 @@ fn main() {
     }
 
     unsafe {
-        // Native Per-Monitor V2 DPI Awareness for sharp rendering on 100-200% Windows 10/11 displays
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
         let hinstance = GetModuleHandleW(null());
@@ -844,9 +1079,45 @@ fn main() {
             apply_keep_awake(true);
         }
         let notes_text = AppConfig::load_notes();
+        let saved_clips = AppConfig::load_clipboard();
+        let mut clipboard_history = VecDeque::with_capacity(6);
+        for item in saved_clips.into_iter().take(5) {
+            clipboard_history.push_back(item);
+        }
+
         let monitors = enumerate_monitors();
-        let mut collector = TelemetryCollector::new();
-        let snapshot = collector.sample(hwnd, config.tz_index);
+        let mut initial_collector = TelemetryCollector::new();
+        let initial_snapshot = initial_collector.sample(hwnd, config.tz_index);
+        let shared_snapshot = Arc::new(Mutex::new(initial_snapshot.clone()));
+        let shared_tz = Arc::new(AtomicUsize::new(config.tz_index));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+
+        // Dedicated off-thread telemetry sampler so UI thread NEVER stalls on EnumWindows / iphlpapi!
+        let bg_snap = Arc::clone(&shared_snapshot);
+        let bg_tz = Arc::clone(&shared_tz);
+        let bg_stop = Arc::clone(&stop_flag);
+        let hwnd_raw = hwnd as usize;
+        std::thread::spawn(move || {
+            let mut collector = initial_collector;
+            while !bg_stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(900));
+                if bg_stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let tz = bg_tz.load(Ordering::Relaxed);
+                let sample = collector.sample(hwnd_raw as HWND, tz);
+                if let Ok(mut guard) = bg_snap.lock() {
+                    *guard = sample;
+                }
+            }
+        });
+
+        let audio = AudioControl::new();
+        let (volume_pct, volume_muted) = audio.get_state().unwrap_or((50, false));
+        let weather_slot = start_weather_watcher();
+        let local_ip = local_lan_ip();
+        let last_caps_lock = is_caps_lock_on();
+
         let pomodoro = PomodoroTimer::new(config.pomodoro_minutes);
         let now = Instant::now();
 
@@ -859,16 +1130,27 @@ fn main() {
             search_query: String::new(),
             notes_text,
             physics: IslandPhysics::new(IslandMode::Compact),
-            telemetry_collector: collector,
-            snapshot,
+            shared_snapshot,
+            shared_tz,
+            stop_flag,
+            snapshot: initial_snapshot,
+            audio,
+            volume_pct,
+            volume_muted,
+            weather_slot,
+            weather_cached: None,
+            local_ip,
+            last_caps_lock,
             pomodoro,
             stopwatch: Stopwatch::new(),
-            renderer: IslandRenderer::new(),
+            renderer: IslandRenderer::new(CANVAS_W, CANVAS_H),
+            surface: LayeredSurface::new(CANVAS_W, CANVAS_H),
             monitors,
-            clipboard_history: VecDeque::with_capacity(6),
+            clipboard_history,
             hit_boxes: Vec::new(),
             toast_title: None,
             toast_sub: None,
+            toast_progress: None,
             toast_until: None,
             eyedropper_rgb: (0, 0, 0),
             eyedropper_hex: String::from("#000000"),
@@ -878,16 +1160,19 @@ fn main() {
             start_time: now,
             mouse_x: -1.0,
             mouse_y: -1.0,
+            last_mouse_x: -1.0,
+            last_mouse_y: -1.0,
             hovered_pill: false,
             dragging: false,
             drag_start_cursor_x: 0,
             drag_start_offset_x: 0,
             drag_moved: false,
             last_clip_ignore: None,
+            dirty: true,
         });
 
         app.reposition_window();
-        app.show_toast("cyber-island v2.0", "Press Ctrl+Alt+Space or click to expand", 3);
+        app.show_toast("cyber-island v2.1", "8 Themes · Zero-Alloc HUD · Ctrl+Alt+K", None, 3);
         app.render_and_present();
         app.sync_frame_timer();
 
@@ -896,10 +1181,12 @@ fn main() {
 
         add_tray_icon(hwnd);
         RegisterHotKey(hwnd, HOTKEY_TOGGLE_ID, MOD_CONTROL | MOD_ALT, VK_SPACE as u32);
+        RegisterHotKey(hwnd, HOTKEY_SEARCH_ID, MOD_CONTROL | MOD_ALT, VK_K as u32);
+        RegisterHotKey(hwnd, HOTKEY_PIN_ID, MOD_CONTROL | MOD_ALT, VK_T as u32);
         AddClipboardFormatListener(hwnd);
 
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(hwnd, TIMER_TELEMETRY, 1000, None);
+        SetTimer(hwnd, TIMER_POLL, 500, None);
 
         let mut msg: MSG = zeroed();
         loop {
@@ -911,7 +1198,7 @@ fn main() {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            std::thread::sleep(Duration::from_millis(4));
+            std::thread::sleep(Duration::from_millis(3));
         }
     }
 }

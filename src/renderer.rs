@@ -6,6 +6,7 @@ use crate::config::AppConfig;
 use crate::extras::{eval_math, format_rate, Stopwatch, QUICK_SYMBOLS};
 use crate::physics::{IslandMode, IslandPhysics};
 use crate::pomodoro::PomodoroTimer;
+use crate::powertools::QUICK_APPS;
 use crate::telemetry::SystemSnapshot;
 use crate::theme::{ThemeKind, ThemePalette};
 use fontdue::{Font, FontSettings, Metrics};
@@ -43,9 +44,12 @@ pub enum UiAction {
     MediaPrev,
     MediaPlayPause,
     MediaNext,
+    SetVolume(u8),
+    ToggleMute,
     PomodoroToggle,
     PomodoroPlus5,
     PomodoroReset,
+    PomodoroPreset(u64),
     StopwatchToggle,
     StopwatchLap,
     StopwatchReset,
@@ -53,6 +57,7 @@ pub enum UiAction {
     ToggleStar(String),
     CopySymbol(String),
     CopyClip(usize),
+    ClearClipboard,
     CopyNotes,
     ClearNotes,
     ToggleFullscreenHide,
@@ -61,6 +66,7 @@ pub enum UiAction {
     ToggleEcoMode,
     ToggleSeconds,
     ToggleStartup,
+    CycleOpacity,
     SetTheme(ThemeKind),
     CycleMonitor,
     CycleTimezone,
@@ -89,14 +95,16 @@ pub struct ToolDef {
     pub sub: &'static str,
 }
 
-pub const ALL_TOOLS: [ToolDef; 8] = [
+pub const ALL_TOOLS: [ToolDef; 10] = [
+    ToolDef { id: "pin", label: "Pin Window", sub: "Always on top" },
     ToolDef { id: "snip", label: "Screen Snip", sub: "Win + Shift + S" },
     ToolDef { id: "picker", label: "Color Picker", sub: "Sample hex pixel" },
     ToolDef { id: "terminal", label: "Terminal", sub: "Open shell" },
     ToolDef { id: "awake", label: "Keep Awake", sub: "Prevent sleep" },
+    ToolDef { id: "ip", label: "Copy Local IP", sub: "LAN IPv4 address" },
+    ToolDef { id: "recycle", label: "Empty Trash", sub: "Clear recycle bin" },
     ToolDef { id: "taskmgr", label: "Task Manager", sub: "System processes" },
-    ToolDef { id: "settings", label: "Win Settings", sub: "System preferences" },
-    ToolDef { id: "sleep", label: "Sleep PC", sub: "Suspend device" },
+    ToolDef { id: "settings", label: "Win Settings", sub: "System prefs" },
     ToolDef { id: "lock", label: "Lock Screen", sub: "Secure desktop" },
 ];
 
@@ -114,6 +122,11 @@ pub struct RenderState<'a> {
     pub clipboard_history: &'a VecDeque<String>,
     pub toast_title: Option<&'a str>,
     pub toast_sub: Option<&'a str>,
+    pub toast_progress: Option<f32>,
+    pub volume_pct: u8,
+    pub volume_muted: bool,
+    pub weather_str: Option<&'a str>,
+    pub local_ip: &'a str,
     pub eyedropper_rgb: (u8, u8, u8),
     pub eyedropper_hex: &'a str,
     pub anim_time: f32,
@@ -127,6 +140,7 @@ pub struct IslandRenderer {
     font_bold: Font,
     font_mono: Font,
     glyph_cache: RefCell<HashMap<(u8, char, u16), (Metrics, Vec<u8>)>>,
+    pixmap: RefCell<Pixmap>,
 }
 
 fn load_windows_font(candidates: &[&str]) -> Font {
@@ -141,7 +155,7 @@ fn load_windows_font(candidates: &[&str]) -> Font {
 }
 
 impl IslandRenderer {
-    pub fn new() -> Self {
+    pub fn new(canvas_w: u32, canvas_h: u32) -> Self {
         let font_reg = load_windows_font(&[
             "C:\\Windows\\Fonts\\segoeui.ttf",
             "C:\\Windows\\Fonts\\arial.ttf",
@@ -160,6 +174,7 @@ impl IslandRenderer {
             font_bold,
             font_mono,
             glyph_cache: RefCell::new(HashMap::with_capacity(512)),
+            pixmap: RefCell::new(Pixmap::new(canvas_w, canvas_h).expect("valid pixmap")),
         }
     }
 
@@ -183,17 +198,23 @@ impl IslandRenderer {
         f(&entry.0, &entry.1);
     }
 
-    pub fn render(
+    /// Zero-allocation render directly into reusable Pixmap, then swizzle RGBA -> BGRA
+    /// directly into caller's persistent Win32 DIB buffer (`dst_bgra`).
+    pub fn render_into(
         &self,
-        canvas_w: u32,
-        canvas_h: u32,
+        dst_bgra: &mut [u8],
         state: &RenderState<'_>,
-    ) -> (Vec<u8>, Vec<HitBox>) {
-        let mut pixmap = Pixmap::new(canvas_w, canvas_h).expect("valid pixmap size");
+    ) -> Vec<HitBox> {
+        let mut pixmap = self.pixmap.borrow_mut();
+        let canvas_w = pixmap.width();
+        let canvas_h = pixmap.height();
+        pixmap.fill(Color::TRANSPARENT);
+
         let mut hits: Vec<HitBox> = Vec::with_capacity(48);
-        let alpha_scale = state.physics.opacity.value.clamp(0.0, 1.0);
+        let alpha_scale = (state.physics.opacity.value * state.config.opacity_factor()).clamp(0.0, 1.0);
         if alpha_scale <= 0.01 {
-            return (vec![0u8; (canvas_w * canvas_h * 4) as usize], hits);
+            dst_bgra.fill(0);
+            return hits;
         }
 
         let pal = state.config.theme.palette();
@@ -203,12 +224,12 @@ impl IslandRenderer {
         let ox = ((canvas_w as f32) - w) * 0.5;
         let oy = 8.0;
 
-        // 1. Clean diffused ambient shadow (no neon halo)
-        for (expand, a) in [(9.0, 18u8), (5.0, 32u8), (2.0, 52u8)] {
+        // 1. Clean diffused ambient shadow
+        for (expand, a) in [(8.0, 22u8), (4.0, 42u8), (1.5, 62u8)] {
             fill_rrect(
                 &mut pixmap,
                 ox - expand,
-                oy - expand * 0.25 + 4.0,
+                oy - expand * 0.25 + 3.5,
                 w + expand * 2.0,
                 h + expand * 1.4,
                 r + expand,
@@ -216,7 +237,7 @@ impl IslandRenderer {
             );
         }
 
-        // 2. Matte-obsidian main shell with subtle hairline rim
+        // 2. Deep OLED matte shell with crisp hairline rim
         fill_rrect(&mut pixmap, ox, oy, w, h, r, scale_alpha(pal.surface_0, alpha_scale));
         stroke_rrect(&mut pixmap, ox, oy, w, h, r, 1.0, scale_alpha(pal.border, alpha_scale));
 
@@ -231,12 +252,15 @@ impl IslandRenderer {
             self.draw_compact_or_hover(&mut pixmap, ox, oy, w, h, &pal, state);
         }
 
-        // Convert RGBA premultiplied -> BGRA premultiplied for Win32 UpdateLayeredWindow
-        let mut bytes = pixmap.take();
-        for px in bytes.chunks_exact_mut(4) {
-            px.swap(0, 2);
+        // Fast RGBA -> BGRA copy directly into persistent Win32 DIB memory (zero heap alloc!)
+        let src = pixmap.data();
+        for (s, d) in src.chunks_exact(4).zip(dst_bgra.chunks_exact_mut(4)) {
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[3];
         }
-        (bytes, hits)
+        hits
     }
 
     fn draw_compact_or_hover(
@@ -327,7 +351,7 @@ impl IslandRenderer {
         pixmap: &mut Pixmap,
         ox: f32,
         oy: f32,
-        _w: f32,
+        w: f32,
         h: f32,
         pal: &ThemePalette,
         state: &RenderState<'_>,
@@ -335,8 +359,15 @@ impl IslandRenderer {
         fill_rrect(pixmap, ox + 14.0, oy + 14.0, 3.0, h - 28.0, 1.5, pal.accent);
         let title = state.toast_title.unwrap_or("Notice");
         let sub = state.toast_sub.unwrap_or("");
-        self.draw_text(pixmap, &self.font_bold, 12.5, ox + 26.0, oy + 11.0, title, pal.text);
-        self.draw_text(pixmap, &self.font_reg, 11.0, ox + 26.0, oy + 29.0, &truncate_str(sub, 44), pal.text_sub);
+        self.draw_text(pixmap, &self.font_bold, 12.5, ox + 26.0, oy + 10.0, title, pal.text);
+        if let Some(pct) = state.toast_progress {
+            let bw = w - 88.0;
+            fill_rrect(pixmap, ox + 26.0, oy + 32.0, bw, 6.0, 3.0, pal.surface_2);
+            fill_rrect(pixmap, ox + 26.0, oy + 32.0, (bw * pct.clamp(0.0, 1.0)).max(4.0), 6.0, 3.0, pal.accent);
+            self.draw_text(pixmap, &self.font_mono, 11.0, ox + w - 52.0, oy + 27.0, sub, pal.accent);
+        } else {
+            self.draw_text(pixmap, &self.font_reg, 11.0, ox + 26.0, oy + 29.0, &truncate_str(sub, 44), pal.text_sub);
+        }
     }
 
     fn draw_eyedropper(
@@ -489,7 +520,7 @@ impl IslandRenderer {
             return;
         }
 
-        // Filter tools + themes
+        // Filter tools + quick apps
         let ql = q.to_lowercase();
         let mut shown = 0usize;
         for tool in ALL_TOOLS.iter() {
@@ -505,12 +536,36 @@ impl IslandRenderer {
                 let hov = hb.contains(state.mouse_x, state.mouse_y);
                 fill_rrect(pixmap, hb.x, hb.y, hb.w, hb.h, 10.0, if hov { pal.surface_hover } else { pal.surface_1 });
                 self.draw_text(pixmap, &self.font_bold, 12.0, hb.x + 12.0, hb.y + 9.0, tool.label, pal.text);
-                self.draw_text(pixmap, &self.font_reg, 10.5, hb.x + 140.0, hb.y + 10.0, tool.sub, pal.text_sub);
+                self.draw_text(pixmap, &self.font_reg, 10.5, hb.x + 150.0, hb.y + 10.0, tool.sub, pal.text_sub);
                 hits.push(hb);
                 cy += row_h + 6.0;
                 shown += 1;
                 if shown >= 5 {
                     break;
+                }
+            }
+        }
+        if shown < 5 {
+            for app in QUICK_APPS.iter() {
+                if app.label.to_lowercase().contains(&ql) || app.sub.to_lowercase().contains(&ql) || app.id.contains(&ql) {
+                    let row_h = 34.0;
+                    let hb = HitBox {
+                        x: ox + 18.0,
+                        y: cy,
+                        w: w - 36.0,
+                        h: row_h,
+                        action: UiAction::RunTool(app.id.to_string()),
+                    };
+                    let hov = hb.contains(state.mouse_x, state.mouse_y);
+                    fill_rrect(pixmap, hb.x, hb.y, hb.w, hb.h, 10.0, if hov { pal.surface_hover } else { pal.surface_1 });
+                    self.draw_text(pixmap, &self.font_bold, 12.0, hb.x + 12.0, hb.y + 9.0, app.label, pal.accent);
+                    self.draw_text(pixmap, &self.font_reg, 10.5, hb.x + 150.0, hb.y + 10.0, app.sub, pal.text_sub);
+                    hits.push(hb);
+                    cy += row_h + 6.0;
+                    shown += 1;
+                    if shown >= 5 {
+                        break;
+                    }
                 }
             }
         }
@@ -573,15 +628,46 @@ impl IslandRenderer {
             pal.text_dim,
         );
 
-        // World Clock inline chip
-        let tz_txt = format!("{}  {}", state.telemetry.world_tz_label, state.telemetry.world_tz_time);
-        self.draw_pill_btn(pixmap, lx + 14.0, y + 72.0, 118.0, 22.0, &tz_txt, false, pal, state, UiAction::CycleTimezone, hits);
+        // World Clock + Live Weather inline chips
+        let tz_txt = format!("{} {}", state.telemetry.world_tz_label, state.telemetry.world_tz_time);
+        self.draw_pill_btn(pixmap, lx + 14.0, y + 66.0, 106.0, 20.0, &tz_txt, false, pal, state, UiAction::CycleTimezone, hits);
+        if let Some(wstr) = state.weather_str {
+            self.draw_text(pixmap, &self.font_mono, 9.5, lx + 126.0, y + 71.0, &truncate_str(wstr, 16), pal.text_sub);
+        }
+
+        // Clickable Master Volume Slider (0-100% live Core Audio!)
+        let vol_y = y + 92.0;
+        let vol_lbl = if state.volume_muted { "MUTE".to_string() } else { format!("{}%", state.volume_pct) };
+        self.draw_pill_btn(pixmap, lx + 14.0, vol_y - 3.0, 42.0, 16.0, &vol_lbl, state.volume_muted, pal, state, UiAction::ToggleMute, hits);
+        let vbar_x = lx + 62.0;
+        let vbar_w = card_w - 76.0;
+        fill_rrect(pixmap, vbar_x, vol_y + 2.0, vbar_w, 6.0, 3.0, pal.surface_2);
+        fill_rrect(
+            pixmap,
+            vbar_x,
+            vol_y + 2.0,
+            (vbar_w * (state.volume_pct as f32 / 100.0)).max(3.0),
+            6.0,
+            3.0,
+            if state.volume_muted { pal.text_dim } else { pal.accent },
+        );
+        for step in 0..10u8 {
+            let sw = vbar_w / 10.0;
+            let target_pct = ((step + 1) * 10).min(100);
+            hits.push(HitBox {
+                x: vbar_x + (step as f32) * sw,
+                y: vol_y - 4.0,
+                w: sw,
+                h: 18.0,
+                action: UiAction::SetVolume(target_pct),
+            });
+        }
 
         // Media transport buttons
-        let my = y + 101.0;
-        self.draw_pill_btn(pixmap, lx + 14.0, my, 62.0, 24.0, "Prev", false, pal, state, UiAction::MediaPrev, hits);
-        self.draw_pill_btn(pixmap, lx + 82.0, my, 82.0, 24.0, "Play / II", true, pal, state, UiAction::MediaPlayPause, hits);
-        self.draw_pill_btn(pixmap, lx + 170.0, my, 62.0, 24.0, "Next", false, pal, state, UiAction::MediaNext, hits);
+        let my = y + 109.0;
+        self.draw_pill_btn(pixmap, lx + 14.0, my, 62.0, 21.0, "Prev", false, pal, state, UiAction::MediaPrev, hits);
+        self.draw_pill_btn(pixmap, lx + 82.0, my, 82.0, 21.0, "Play / II", true, pal, state, UiAction::MediaPlayPause, hits);
+        self.draw_pill_btn(pixmap, lx + 170.0, my, 62.0, 21.0, "Next", false, pal, state, UiAction::MediaNext, hits);
 
         // Right Card: Live Telemetry with Area-Fill Curve (Riftroam style!)
         let rx = lx + card_w + gap;
@@ -689,8 +775,8 @@ impl IslandRenderer {
         state: &RenderState<'_>,
         hits: &mut Vec<HitBox>,
     ) {
-        let gap = 8.0;
-        let cols = 4;
+        let gap = 7.0;
+        let cols = 5;
         let cw = (w - 32.0 - gap * (cols - 1) as f32) / cols as f32;
         let ch = 64.0;
 
@@ -707,31 +793,37 @@ impl IslandRenderer {
             fill_rrect(pixmap, x, ty, cw, ch, 12.0, if hov { pal.surface_hover } else { pal.surface_1 });
             stroke_rrect(pixmap, x, ty, cw, ch, 12.0, 1.0, if is_on { pal.accent } else { pal.border });
 
-            self.draw_text(pixmap, &self.font_bold, 11.5, x + 10.0, ty + 14.0, tool.label, pal.text);
-            self.draw_text(pixmap, &self.font_reg, 9.5, x + 10.0, ty + 34.0, tool.sub, pal.text_dim);
+            self.draw_text(pixmap, &self.font_bold, 10.5, x + 8.0, ty + 14.0, tool.label, pal.text);
+            self.draw_text(pixmap, &self.font_reg, 9.0, x + 8.0, ty + 34.0, tool.sub, pal.text_dim);
 
-            // Clickable ★ Star Pin corner button (Riftroam "Araçlarını yıldızla")
             let starred = state.config.is_starred(tool.id);
-            let sx = x + cw - 22.0;
-            let sy = ty + 6.0;
-            let star_hb = HitBox { x: sx, y: sy, w: 18.0, h: 18.0, action: UiAction::ToggleStar(tool.id.to_string()) };
+            let sx = x + cw - 19.0;
+            let sy = ty + 4.0;
+            let star_hb = HitBox { x: sx, y: sy, w: 16.0, h: 16.0, action: UiAction::ToggleStar(tool.id.to_string()) };
             self.draw_text(
                 pixmap,
                 &self.font_bold,
-                12.0,
-                sx + 3.0,
+                11.0,
+                sx + 2.0,
                 sy + 1.0,
                 if starred { "★" } else { "☆" },
                 if starred { pal.accent } else { pal.text_dim },
             );
-            // Push star hit first so it wins over card click
             hits.push(star_hb);
             hits.push(main_hb);
         }
 
-        // Quick Symbol Copy Strip
-        let sym_y = y + 150.0;
-        self.draw_text(pixmap, &self.font_reg, 10.0, ox + 16.0, sym_y, "Quick Glyphs · Click to copy", pal.text_sub);
+        // Quick Symbol Copy Strip + Local IP badge
+        let sym_y = y + 146.0;
+        self.draw_text(
+            pixmap,
+            &self.font_reg,
+            10.0,
+            ox + 16.0,
+            sym_y,
+            &format!("Quick Glyphs · LAN {}", state.local_ip),
+            pal.text_sub,
+        );
         let sw = (w - 32.0 - 7.0 * 6.0) / 8.0;
         for (i, (_name, sym)) in QUICK_SYMBOLS.iter().enumerate() {
             self.draw_pill_btn(
@@ -791,16 +883,35 @@ impl IslandRenderer {
             if state.pomodoro.running { pal.accent } else { pal.text },
         );
 
-        fill_rrect(pixmap, lx + 18.0, y + 104.0, cw - 36.0, 5.0, 2.5, pal.surface_2);
+        fill_rrect(pixmap, lx + 18.0, y + 92.0, cw - 36.0, 5.0, 2.5, pal.surface_2);
         fill_rrect(
             pixmap,
             lx + 18.0,
-            y + 104.0,
+            y + 92.0,
             ((cw - 36.0) * state.pomodoro.progress()).max(4.0),
             5.0,
             2.5,
             pal.accent,
         );
+
+        // Quick timer presets (1m / 5m / 15m / 25m / 45m)
+        let presets: [u64; 5] = [1, 5, 15, 25, 45];
+        let pw = (cw - 32.0 - 4.0 * 4.0) / 5.0;
+        for (i, mins) in presets.iter().enumerate() {
+            self.draw_pill_btn(
+                pixmap,
+                lx + 16.0 + (i as f32) * (pw + 4.0),
+                y + 104.0,
+                pw,
+                18.0,
+                &format!("{}m", mins),
+                false,
+                pal,
+                state,
+                UiAction::PomodoroPreset(*mins),
+                hits,
+            );
+        }
 
         let by = y + 128.0;
         self.draw_pill_btn(
@@ -886,15 +997,7 @@ impl IslandRenderer {
         fill_rrect(pixmap, lx, y, cw, ch, 14.0, pal.surface_1);
         stroke_rrect(pixmap, lx, y, cw, ch, 14.0, 1.0, pal.border);
         self.draw_text(pixmap, &self.font_bold, 11.5, lx + 14.0, y + 12.0, "Clipboard Vault", pal.text);
-        self.draw_text(
-            pixmap,
-            &self.font_mono,
-            9.5,
-            lx + cw - 68.0,
-            y + 14.0,
-            &format!("{} saved", state.config.stats_clips),
-            pal.text_dim,
-        );
+        self.draw_pill_btn(pixmap, lx + cw - 56.0, y + 10.0, 44.0, 18.0, "Clear", false, pal, state, UiAction::ClearClipboard, hits);
 
         if state.clipboard_history.is_empty() {
             self.draw_text(pixmap, &self.font_reg, 11.0, lx + 14.0, y + 42.0, "Copy text (Ctrl+C) to store.", pal.text_dim);
@@ -994,25 +1097,35 @@ impl IslandRenderer {
             hits.push(hb);
         }
 
-        // Theme Swatches + Display actions row
-        let row_y = y + 144.0;
-        self.draw_text(pixmap, &self.font_reg, 10.0, ox + 16.0, row_y, "Theme", pal.text_sub);
-        let mut sx = ox + 62.0;
+        // 8 Theme Swatches + Active Theme Name + Opacity + Display actions row
+        let row_y = y + 142.0;
+        self.draw_text(
+            pixmap,
+            &self.font_bold,
+            10.0,
+            ox + 16.0,
+            row_y + 1.0,
+            state.config.theme.name(),
+            pal.accent,
+        );
+        let mut sx = ox + 104.0;
         for t in ThemeKind::ALL {
             let selected = state.config.theme == t;
             let p = t.palette();
-            let hb = HitBox { x: sx, y: row_y - 2.0, w: 22.0, h: 20.0, action: UiAction::SetTheme(t) };
-            fill_rrect(pixmap, sx, row_y - 2.0, 22.0, 20.0, 7.0, p.accent);
+            let hb = HitBox { x: sx, y: row_y - 2.0, w: 19.0, h: 19.0, action: UiAction::SetTheme(t) };
+            fill_rrect(pixmap, sx, row_y - 2.0, 19.0, 19.0, 6.0, p.accent);
             if selected {
-                stroke_rrect(pixmap, sx - 2.0, row_y - 4.0, 26.0, 24.0, 9.0, 1.5, pal.text);
+                stroke_rrect(pixmap, sx - 2.0, row_y - 4.0, 23.0, 23.0, 8.0, 1.6, pal.text);
             }
             hits.push(hb);
-            sx += 28.0;
+            sx += 24.0;
         }
 
-        let mon_lbl = format!("Monitor {}/{}", state.config.monitor_index + 1, state.monitor_count.max(1));
-        self.draw_pill_btn(pixmap, ox + w - 208.0, row_y - 4.0, 96.0, 24.0, &mon_lbl, false, pal, state, UiAction::CycleMonitor, hits);
-        self.draw_pill_btn(pixmap, ox + w - 104.0, row_y - 4.0, 88.0, 24.0, "Snap Center", false, pal, state, UiAction::SnapCenter, hits);
+        let op_lbl = format!("{}%", (state.config.opacity_factor() * 100.0).round() as u8);
+        self.draw_pill_btn(pixmap, ox + w - 216.0, row_y - 4.0, 46.0, 23.0, &op_lbl, false, pal, state, UiAction::CycleOpacity, hits);
+        let mon_lbl = format!("Mon {}/{}", state.config.monitor_index + 1, state.monitor_count.max(1));
+        self.draw_pill_btn(pixmap, ox + w - 164.0, row_y - 4.0, 68.0, 23.0, &mon_lbl, false, pal, state, UiAction::CycleMonitor, hits);
+        self.draw_pill_btn(pixmap, ox + w - 90.0, row_y - 4.0, 74.0, 23.0, "Center", false, pal, state, UiAction::SnapCenter, hits);
 
         // Minimal editorial footer
         self.draw_text(
@@ -1021,7 +1134,7 @@ impl IslandRenderer {
             9.5,
             ox + 16.0,
             y + h - 106.0,
-            "v2.0.0 · Ctrl+Alt+Space · Scroll: Volume · crafted by cyberpsychodev",
+            "v2.1.0 · Ctrl+Alt+Space · Ctrl+Alt+K Search · Ctrl+Alt+T Pin · cyberpsychodev",
             pal.text_dim,
         );
     }

@@ -1,9 +1,9 @@
 [package]
 name = "cyber-island"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 authors = ["cyberpsychodev"]
-description = "Ultra-fast native Rust Dynamic Island for Windows 10 & 11 with minimal matte-obsidian UI, 120 FPS spring physics, Ctrl+K command palette, live CPU/RAM/Network/Disk telemetry, Pomodoro, Stopwatch, Clipboard Vault, Notes, Color Picker, and 40 native features — by cyberpsychodev"
+description = "Ultra-fast native Rust Dynamic Island for Windows 10 & 11 — 8 high-contrast OLED-matte themes, zero-alloc 120 FPS persistent-DIB renderer, off-thread telemetry, Core Audio volume slider, Ctrl+Alt+K command palette, Always-On-Top window pin, Weather, and 52 native Win32 features — by cyberpsychodev"
 license = "MIT"
 repository = "https://github.com/cyberpsychodev/cyber-island"
 keywords = ["windows", "dynamic-island", "rust", "win32", "hud"]
@@ -19,6 +19,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",

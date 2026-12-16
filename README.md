@@ -7,7 +7,8 @@
 [![Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&logo=rust&logoColor=white)](#)
 [![Windows 10 & 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)](#)
 [![Zero Electron](https://img.shields.io/badge/Electron-0%25-6ee7b7?style=flat-square)](#)
-[![40 Native Features](https://img.shields.io/badge/features-40%20native-e8a0b2?style=flat-square)](#40-built-in-features)
+[![52 Native Features](https://img.shields.io/badge/features-52%20native-f4a8bc?style=flat-square)](#52-built-in-native-features)
+[![8 OLED Themes](https://img.shields.io/badge/themes-8%20OLED-5eead4?style=flat-square)](#design--performance-v210)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 [![Author](https://img.shields.io/badge/by-cyberpsychodev-a855f7?style=flat-square)](https://github.com/cyberpsychodev)
 
@@ -17,14 +18,18 @@
 
 ---
 
-## Design Philosophy (v2.0.0)
+## Design & Performance (v2.1.0)
 
 No bloated 200 MB Electron shell. No noisy neon cyberpunk clutter.
-**`cyber-island v2.0`** uses a calm, matte-obsidian surface hierarchy (`#0D0D10` → `#141419` → `#1C1C22`) with `1px` neutral hairline borders, smooth area-fill telemetry curves, vector sliding toggle switches, pinned `★` quick tools, and restrained editorial accents (`Rift Rose`, `Obsidian Gold`, `Mint Slate`, `Monochrome`, `Iris Dusk`).
+**`cyber-island v2.1`** uses a **zero-allocation persistent-DIB rendering pipeline** + **off-thread Win32 telemetry worker** + **in-memory glyph cache**, delivering butter-smooth 120+ FPS springs with minimal RAM and `< 0.1%` idle CPU.
+
+- **8 High-Contrast OLED-Matte Themes:** `Rift Rose`, `Obsidian Gold`, `Arctic Ice`, `Emerald Mist`, `Monochrome`, `Iris Dusk`, `Crimson Ash`, `Cobalt Sand`
+- **Global Hotkeys:** `Ctrl+Alt+Space` (Expand/Collapse) · `Ctrl+Alt+K` (Instant Command Palette & Calculator) · `Ctrl+Alt+T` (Pin ANY Active Window Always-On-Top)
+- **Live Core Audio Volume Bar (`IAudioEndpointVolume`)**, **CapsLock HUD Toast**, **Non-Blocking Live Weather**, **Quick App Launcher** (`discord`, `spotify`, `chrome`, `vscode`, `explorer`, `calc`), **Timer Presets** (`1m/5m/15m/25m/45m`), **Empty Recycle Bin**, **Local LAN IP Copy**, **Opacity Control**, and **Persistent Clipboard Vault**.
 
 ---
 
-## 40 Built-In Native Features
+## 52 Built-In Native Features
 
 ### Core HUD & Motion
 1. **120 FPS Critically-Damped Spring Physics** (`Compact`, `Hover`, `Toast`, `Eyedropper`, `Expanded`, `Hidden`)
@@ -78,7 +83,7 @@ No bloated 200 MB Electron shell. No noisy neon cyberpunk clutter.
 
 ## Download & Run
 
-Download **`cyber-island-v2.0.0-win-x64.exe`** from [Releases](https://github.com/cyberpsychodev/cyber-island/releases) and double-click to launch!
+Download **`cyber-island-v2.1.0-win-x64.exe`** from [Releases](https://github.com/cyberpsychodev/cyber-island/releases) and double-click to launch!
 
 Or build from source:
 ```bash

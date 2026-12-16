@@ -82,12 +82,12 @@ pub struct IslandPhysics {
 impl IslandPhysics {
     pub fn new(mode: IslandMode) -> Self {
         let (w, h, r) = mode.target_geometry();
-        // Smooth, refined Apple/Riftroam spring curve (minimal overshoot, crisp settle)
+        // Snappy, zero-lag 144Hz-ready spring curve (crisp elastic settle, no sluggishness)
         Self {
-            width: Spring::new(w, 360.0, 32.0),
-            height: Spring::new(h, 360.0, 32.0),
-            radius: Spring::new(r, 340.0, 32.0),
-            opacity: Spring::new(1.0, 260.0, 30.0),
+            width: Spring::new(w, 480.0, 37.0),
+            height: Spring::new(h, 480.0, 37.0),
+            radius: Spring::new(r, 440.0, 36.0),
+            opacity: Spring::new(1.0, 340.0, 34.0),
         }
     }
 

@@ -44,6 +44,15 @@ impl PomodoroTimer {
         self.remaining_secs += 300;
     }
 
+    pub fn set_minutes(&mut self, minutes: u64) {
+        let secs = minutes.max(1) * 60;
+        self.total_secs = secs;
+        self.remaining_secs = secs;
+        self.running = true;
+        self.last_tick = Instant::now();
+        self.completed_flash = false;
+    }
+
     /// Tick the timer; returns `true` on the exact moment it reaches 00:00.
     pub fn tick(&mut self) -> bool {
         if !self.running {
