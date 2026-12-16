@@ -1,16 +1,17 @@
-//! Persistent JSON configuration (%APPDATA%\cyber-island\config.json)
-//! and native Windows HKCU Run-at-Startup Registry management (no admin required).
+//! Persistent JSON configuration (%APPDATA%\cyber-island\config.json),
+//! sticky scratchpad persistence, and native Windows HKCU Run-at-Startup Registry management.
 
 use crate::theme::ThemeKind;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub theme: ThemeKind,
     pub monitor_index: usize,
@@ -20,12 +21,20 @@ pub struct AppConfig {
     pub show_seconds: bool,
     pub pomodoro_minutes: u64,
     pub run_at_startup: bool,
+    // v2.0.0 additions
+    pub keep_awake: bool,
+    pub dnd_mode: bool,
+    pub eco_mode: bool,
+    pub tz_index: usize,
+    pub starred_tools: Vec<String>,
+    pub stats_clips: u64,
+    pub stats_focus_sessions: u64,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: ThemeKind::Cyberpsychosis,
+            theme: ThemeKind::RiftRose,
             monitor_index: 0,
             top_margin: 10,
             offset_x: 0,
@@ -33,16 +42,36 @@ impl Default for AppConfig {
             show_seconds: false,
             pomodoro_minutes: 25,
             run_at_startup: false,
+            keep_awake: false,
+            dnd_mode: false,
+            eco_mode: false,
+            tz_index: 0,
+            starred_tools: vec![
+                "snip".to_string(),
+                "picker".to_string(),
+                "terminal".to_string(),
+                "awake".to_string(),
+            ],
+            stats_clips: 0,
+            stats_focus_sessions: 0,
         }
     }
 }
 
 impl AppConfig {
-    pub fn config_path() -> PathBuf {
+    pub fn app_dir() -> PathBuf {
         let base = std::env::var("APPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|_| std::env::temp_dir());
-        base.join("cyber-island").join("config.json")
+        base.join("cyber-island")
+    }
+
+    pub fn config_path() -> PathBuf {
+        Self::app_dir().join("config.json")
+    }
+
+    pub fn notes_path() -> PathBuf {
+        Self::app_dir().join("notes.txt")
     }
 
     pub fn load() -> Self {
@@ -66,6 +95,38 @@ impl AppConfig {
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = fs::write(path, json);
         }
+    }
+
+    pub fn toggle_star(&mut self, tool_id: &str) -> bool {
+        if let Some(pos) = self.starred_tools.iter().position(|s| s == tool_id) {
+            self.starred_tools.remove(pos);
+            self.save();
+            false
+        } else {
+            if self.starred_tools.len() >= 4 {
+                self.starred_tools.remove(0);
+            }
+            self.starred_tools.push(tool_id.to_string());
+            self.save();
+            true
+        }
+    }
+
+    pub fn is_starred(&self, tool_id: &str) -> bool {
+        self.starred_tools.iter().any(|s| s == tool_id)
+    }
+
+    pub fn load_notes() -> String {
+        fs::read_to_string(Self::notes_path())
+            .unwrap_or_else(|_| String::from("Quick scratchpad — type here anytime."))
+    }
+
+    pub fn save_notes(content: &str) {
+        let path = Self::notes_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, content);
     }
 }
 

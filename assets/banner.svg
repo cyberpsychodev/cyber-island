@@ -1,113 +1,113 @@
 <svg width="1280" height="420" viewBox="0 0 1280 420" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="420" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#03050a"/>
-      <stop offset="50%" stop-color="#070b15"/>
-      <stop offset="100%" stop-color="#05070e"/>
+      <stop offset="0%" stop-color="#0a0a0d"/>
+      <stop offset="100%" stop-color="#111116"/>
     </linearGradient>
-    <radialGradient id="g1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(240 120) scale(460 280)">
-      <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#00f0ff" stop-opacity="0"/>
+    <radialGradient id="softGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 190) scale(440 260)">
+      <stop offset="0%" stop-color="#e8a0b2" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#e8a0b2" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="g2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1030 270) scale(440 260)">
-      <stop offset="0%" stop-color="#ff2a6d" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#ff2a6d" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="460" y2="220" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.65"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#ff2a6d" stop-opacity="0.6"/>
+    <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e8a0b2" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#e8a0b2" stop-opacity="0"/>
     </linearGradient>
-    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
-    </pattern>
   </defs>
 
   <rect width="1280" height="420" rx="24" fill="url(#bg)"/>
-  <rect width="1280" height="420" rx="24" fill="url(#grid)"/>
-  <rect width="1280" height="420" rx="24" fill="url(#g1)"/>
-  <rect width="1280" height="420" rx="24" fill="url(#g2)"/>
-  <rect x="1" y="1" width="1278" height="418" rx="23" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5"/>
+  <rect width="1280" height="420" rx="24" fill="url(#softGlow)"/>
+  <rect x="1" y="1" width="1278" height="418" rx="23" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
 
-  <!-- Left Title Block -->
-  <text x="78" y="156" fill="#edf2f7" font-family="Inter, Segoe UI, sans-serif" font-size="60" font-weight="800" letter-spacing="-2">cyber-island</text>
-  <rect x="448" y="118" width="70" height="26" rx="13" fill="#00f0ff" fill-opacity="0.14" stroke="#00f0ff" stroke-opacity="0.45"/>
-  <text x="483" y="135" text-anchor="middle" fill="#00f0ff" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="700">RUST</text>
-  <rect x="528" y="118" width="124" height="26" rx="13" fill="#ff2a6d" fill-opacity="0.14" stroke="#ff2a6d" stroke-opacity="0.45"/>
-  <text x="590" y="135" text-anchor="middle" fill="#ff5c8d" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700">WIN 10 &amp; 11</text>
+  <!-- Left Editorial Typography -->
+  <g transform="translate(76, 108)">
+    <rect x="0" y="0" width="132" height="26" rx="13" fill="#18181f" stroke="#ffffff" stroke-opacity="0.1"/>
+    <circle cx="14" cy="13" r="4" fill="#e8a0b2"/>
+    <text x="26" y="17" fill="#d4d4dc" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="600">v2.0.0 · Native Rust</text>
 
-  <text x="80" y="200" fill="#94a3b8" font-family="Inter, Segoe UI, sans-serif" font-size="21" font-weight="500">Native 120 FPS Dynamic Island HUD for Windows</text>
-  <text x="80" y="230" fill="#64748b" font-family="Inter, Segoe UI, sans-serif" font-size="16">Zero Electron · Pure Win32 + tiny-skia · 20 Built-In Power Features</text>
+    <text x="0" y="84" fill="#f4f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="56" font-weight="700" letter-spacing="-1.8">cyber-island</text>
+    <text x="2" y="122" fill="#989ca8" font-family="Segoe UI, Inter, sans-serif" font-size="20" font-weight="400">Minimal Dynamic Island HUD for Windows 10 &amp; 11</text>
+    <text x="2" y="150" fill="#666a76" font-family="Segoe UI, Inter, sans-serif" font-size="14.5">Matte-obsidian design · 40 native Win32 features · &lt;1 MB single executable</text>
 
-  <g transform="translate(80, 260)" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="700">
-    <rect x="0" y="0" width="136" height="32" rx="16" fill="#05ffa1" fill-opacity="0.12" stroke="#05ffa1" stroke-opacity="0.4"/>
-    <text x="68" y="20" text-anchor="middle" fill="#05ffa1">120 FPS Springs</text>
-    <rect x="148" y="0" width="138" height="32" rx="16" fill="#00f0ff" fill-opacity="0.12" stroke="#00f0ff" stroke-opacity="0.4"/>
-    <text x="217" y="20" text-anchor="middle" fill="#00f0ff">Per-Pixel Alpha</text>
-    <rect x="298" y="0" width="130" height="32" rx="16" fill="#a78bfa" fill-opacity="0.14" stroke="#a78bfa" stroke-opacity="0.4"/>
-    <text x="363" y="20" text-anchor="middle" fill="#c4b5fd">~1 MB Native</text>
+    <g transform="translate(0, 178)" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">
+      <rect x="0" y="0" width="118" height="30" rx="10" fill="#e8a0b2" fill-opacity="0.14" stroke="#e8a0b2" stroke-opacity="0.4"/>
+      <text x="59" y="19" text-anchor="middle" fill="#e8a0b2">Ctrl+K Palette</text>
+
+      <rect x="128" y="0" width="124" height="30" rx="10" fill="#18181f" stroke="#ffffff" stroke-opacity="0.1"/>
+      <text x="190" y="19" text-anchor="middle" fill="#d4d4dc">120 FPS Springs</text>
+
+      <rect x="262" y="0" width="112" height="30" rx="10" fill="#18181f" stroke="#ffffff" stroke-opacity="0.1"/>
+      <text x="318" y="19" text-anchor="middle" fill="#6ee7b7">Zero Electron</text>
+    </g>
+
+    <text x="2" y="252" fill="#666a76" font-family="Consolas, ui-monospace, monospace" font-size="12">crafted by <tspan fill="#e8a0b2">cyberpsychodev</tspan></text>
   </g>
 
-  <text x="80" y="340" fill="#64748b" font-family="ui-monospace, Consolas, monospace" font-size="13" font-weight="600">CYBERPSYCHOSIS EDITION · crafted by <tspan fill="#00f0ff">cyberpsychodev</tspan></text>
-
-  <!-- Right: Compact Pill + Expanded Island Preview -->
-  <g transform="translate(744, 52)">
+  <!-- Right: Minimal Riftroam-style Matte Island Mockup -->
+  <g transform="translate(676, 38)">
     <!-- Compact Pill -->
-    <rect x="108" y="0" width="244" height="38" rx="19" fill="#090d18" stroke="url(#rim)" stroke-width="1.5"/>
-    <rect x="124" y="13" width="3" height="12" rx="1.5" fill="#00f0ff"/>
-    <rect x="130" y="9" width="3" height="20" rx="1.5" fill="#ff2a6d"/>
-    <rect x="136" y="12" width="3" height="14" rx="1.5" fill="#00f0ff"/>
-    <rect x="142" y="15" width="3" height="8" rx="1.5" fill="#ff2a6d"/>
-    <text x="156" y="23" fill="#00f0ff" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">18%</text>
-    <text x="230" y="24" text-anchor="middle" fill="#f0f6fc" font-family="Segoe UI, sans-serif" font-size="14" font-weight="700">01:18</text>
-    <text x="334" y="23" text-anchor="end" fill="#05ffa1" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">+96%</text>
+    <rect x="148" y="0" width="236" height="36" rx="18" fill="#0d0d10" stroke="#ffffff" stroke-opacity="0.1"/>
+    <circle cx="166" cy="18" r="3.5" fill="#6ee7b7"/>
+    <text x="180" y="22" fill="#989ca8" font-family="Consolas, monospace" font-size="11">16%</text>
+    <text x="266" y="23" text-anchor="middle" fill="#f4f4f6" font-family="Segoe UI, sans-serif" font-size="13.5" font-weight="700">01:42</text>
+    <text x="368" y="22" text-anchor="end" fill="#6ee7b7" font-family="Consolas, monospace" font-size="11">+98%</text>
 
-    <!-- Expanded HUD -->
-    <g transform="translate(0, 58)">
-      <rect x="0" y="0" width="460" height="248" rx="28" fill="#080c17" fill-opacity="0.92" stroke="url(#rim)" stroke-width="1.5"/>
-      <text x="22" y="30" fill="#f0f6fc" font-family="Segoe UI, sans-serif" font-size="13.5" font-weight="800">CYBER ISLAND</text>
-      <text x="132" y="30" fill="#ff5c8d" font-family="ui-monospace, Consolas, monospace" font-size="10.5" font-weight="700">CYBERPSYCHOSIS</text>
-      <text x="418" y="30" text-anchor="end" fill="#7f8ea3" font-family="ui-monospace, Consolas, monospace" font-size="10.5">Dec 17 · 01:18:42</text>
+    <!-- Expanded Minimal Matte Panel -->
+    <g transform="translate(0, 52)">
+      <rect x="0" y="0" width="532" height="292" rx="22" fill="#0d0d10" stroke="#ffffff" stroke-opacity="0.09"/>
+
+      <!-- Header + Ctrl+K Search -->
+      <circle cx="24" cy="24" r="4" fill="#e8a0b2"/>
+      <text x="36" y="28" fill="#f2f3f5" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">cyber-island</text>
+      <rect x="132" y="11" width="352" height="26" rx="9" fill="#141419" stroke="#ffffff" stroke-opacity="0.08"/>
+      <text x="144" y="28" fill="#666a76" font-family="Segoe UI, sans-serif" font-size="11">Search tools, =math...</text>
+      <rect x="440" y="16" width="36" height="16" rx="5" fill="#1c1c22"/>
+      <text x="458" y="27" text-anchor="middle" fill="#989ca8" font-family="Consolas, monospace" font-size="9">Ctrl+K</text>
+      <rect x="492" y="11" width="24" height="26" rx="8" fill="#1c1c22"/>
+      <text x="504" y="28" text-anchor="middle" fill="#989ca8" font-family="Segoe UI, sans-serif" font-size="12">×</text>
 
       <!-- Tabs -->
-      <rect x="22" y="44" width="84" height="24" rx="8" fill="#00f0ff" fill-opacity="0.18" stroke="#00f0ff" stroke-opacity="0.5"/>
-      <text x="64" y="60" text-anchor="middle" fill="#00f0ff" font-family="ui-monospace, Consolas, monospace" font-size="10.5" font-weight="700">HUD</text>
-      <rect x="114" y="44" width="90" height="24" rx="8" fill="#ffffff" fill-opacity="0.06"/>
-      <text x="159" y="60" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, Consolas, monospace" font-size="10.5">CLIPBOARD</text>
-      <rect x="212" y="44" width="90" height="24" rx="8" fill="#ffffff" fill-opacity="0.06"/>
-      <text x="257" y="60" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, Consolas, monospace" font-size="10.5">POMODORO</text>
-      <rect x="310" y="44" width="76" height="24" rx="8" fill="#ffffff" fill-opacity="0.06"/>
-      <text x="348" y="60" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, Consolas, monospace" font-size="10.5">SYSTEM</text>
+      <g transform="translate(16, 46)" font-family="Segoe UI, sans-serif" font-size="10.5">
+        <rect x="0" y="0" width="74" height="24" rx="8" fill="#e8a0b2" fill-opacity="0.14" stroke="#e8a0b2" stroke-opacity="0.45"/>
+        <text x="37" y="16" text-anchor="middle" fill="#e8a0b2" font-weight="600">Overview</text>
+        <rect x="80" y="0" width="66" height="24" rx="8" fill="#1c1c22"/><text x="113" y="16" text-anchor="middle" fill="#d4d4dc">Tools</text>
+        <rect x="152" y="0" width="66" height="24" rx="8" fill="#1c1c22"/><text x="185" y="16" text-anchor="middle" fill="#d4d4dc">Timers</text>
+        <rect x="224" y="0" width="64" height="24" rx="8" fill="#1c1c22"/><text x="256" y="16" text-anchor="middle" fill="#d4d4dc">Vault</text>
+        <rect x="294" y="0" width="72" height="24" rx="8" fill="#1c1c22"/><text x="330" y="16" text-anchor="middle" fill="#d4d4dc">Settings</text>
+        <text x="498" y="16" text-anchor="end" fill="#666a76" font-family="Consolas, monospace" font-size="10">Dec 17 · 01:42</text>
+      </g>
+      <line x1="16" y1="78" x2="516" y2="78" stroke="#ffffff" stroke-opacity="0.07"/>
 
-      <!-- Media Card -->
-      <rect x="22" y="80" width="204" height="106" rx="14" fill="#ffffff" fill-opacity="0.05"/>
-      <text x="34" y="100" fill="#00f0ff" font-family="ui-monospace, Consolas, monospace" font-size="10" font-weight="700">MEDIA DECK</text>
-      <text x="34" y="122" fill="#f0f6fc" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="700">Night City — Synthwave</text>
-      <text x="34" y="139" fill="#7f8ea3" font-family="Segoe UI, sans-serif" font-size="10.5">Focus: Visual Studio Code</text>
-      <rect x="34" y="152" width="48" height="24" rx="7" fill="#ffffff" fill-opacity="0.08"/>
-      <text x="58" y="168" text-anchor="middle" fill="#edf2f7" font-family="ui-monospace, Consolas, monospace" font-size="10.5">&lt;&lt;</text>
-      <rect x="88" y="152" width="66" height="24" rx="7" fill="#00f0ff" fill-opacity="0.22" stroke="#00f0ff" stroke-opacity="0.55"/>
-      <text x="121" y="168" text-anchor="middle" fill="#00f0ff" font-family="ui-monospace, Consolas, monospace" font-size="10.5" font-weight="700">PLAY/II</text>
-      <rect x="160" y="152" width="48" height="24" rx="7" fill="#ffffff" fill-opacity="0.08"/>
-      <text x="184" y="168" text-anchor="middle" fill="#edf2f7" font-family="ui-monospace, Consolas, monospace" font-size="10.5">&gt;&gt;</text>
+      <!-- Left Card -->
+      <rect x="16" y="88" width="244" height="132" rx="14" fill="#141419" stroke="#ffffff" stroke-opacity="0.07"/>
+      <text x="30" y="108" fill="#989ca8" font-family="Segoe UI, sans-serif" font-size="10">Now Playing</text>
+      <text x="30" y="129" fill="#f2f3f5" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Midnight Drive — Lo-Fi</text>
+      <text x="30" y="146" fill="#666a76" font-family="Segoe UI, sans-serif" font-size="10.5">Active: Visual Studio Code</text>
+      <rect x="30" y="156" width="110" height="21" rx="7" fill="#1c1c22"/>
+      <text x="85" y="170" text-anchor="middle" fill="#d4d4dc" font-family="Consolas, monospace" font-size="9.5">Istanbul  01:42</text>
+      <rect x="30" y="185" width="62" height="24" rx="8" fill="#1c1c22"/><text x="61" y="201" text-anchor="middle" fill="#d4d4dc" font-family="Segoe UI, sans-serif" font-size="10.5">Prev</text>
+      <rect x="98" y="185" width="80" height="24" rx="8" fill="#e8a0b2" fill-opacity="0.16" stroke="#e8a0b2" stroke-opacity="0.5"/><text x="138" y="201" text-anchor="middle" fill="#e8a0b2" font-family="Segoe UI, sans-serif" font-size="10.5" font-weight="600">Play / II</text>
+      <rect x="184" y="185" width="62" height="24" rx="8" fill="#1c1c22"/><text x="215" y="201" text-anchor="middle" fill="#d4d4dc" font-family="Segoe UI, sans-serif" font-size="10.5">Next</text>
 
-      <!-- Telemetry Card -->
-      <rect x="234" y="80" width="204" height="106" rx="14" fill="#ffffff" fill-opacity="0.05"/>
-      <text x="246" y="100" fill="#00f0ff" font-family="ui-monospace, Consolas, monospace" font-size="10" font-weight="700">CPU 18%</text>
-      <text x="426" y="100" text-anchor="end" fill="#05ffa1" font-family="ui-monospace, Consolas, monospace" font-size="10" font-weight="700">RAM 9.4/32G</text>
-      <polyline points="248,136 266,132 284,124 302,130 320,116 338,122 356,112 374,120 392,115 410,124 424,118" fill="none" stroke="#00f0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-      <rect x="246" y="152" width="180" height="6" rx="3" fill="#ffffff" fill-opacity="0.1"/>
-      <rect x="246" y="152" width="78" height="6" rx="3" fill="#05ffa1"/>
-      <text x="246" y="174" fill="#7f8ea3" font-family="ui-monospace, Consolas, monospace" font-size="9.5">AC POWER · UP 4h 22m</text>
+      <!-- Right Card (Area Curve + Net + RAM + Disk) -->
+      <rect x="272" y="88" width="244" height="132" rx="14" fill="#141419" stroke="#ffffff" stroke-opacity="0.07"/>
+      <text x="286" y="108" fill="#f2f3f5" font-family="Segoe UI, sans-serif" font-size="11" font-weight="600">CPU 16%</text>
+      <text x="502" y="108" text-anchor="end" fill="#e8a0b2" font-family="Consolas, monospace" font-size="9.5">↓ 4.2 MB/s  ↑ 180 KB/s</text>
+      <g transform="translate(286, 118)">
+        <polygon points="0,38 0,28 30,24 60,18 90,22 120,11 150,15 180,9 216,14 216,38" fill="url(#areaFill)"/>
+        <polyline points="0,28 30,24 60,18 90,22 120,11 150,15 180,9 216,14" fill="none" stroke="#e8a0b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <text x="286" y="172" fill="#989ca8" font-family="Consolas, monospace" font-size="9.5">RAM 9.8/32 GB</text>
+      <rect x="286" y="178" width="216" height="5" rx="2.5" fill="#1c1c22"/><rect x="286" y="178" width="84" height="5" rx="2.5" fill="#6ee7b7"/>
+      <text x="286" y="198" fill="#666a76" font-family="Consolas, monospace" font-size="9.5">C:\ 248 GB free · Up 4h 30m</text>
+      <rect x="286" y="204" width="216" height="5" rx="2.5" fill="#1c1c22"/><rect x="286" y="204" width="122" height="5" rx="2.5" fill="#f3c677"/>
 
-      <!-- Action Dock -->
-      <g transform="translate(22, 198)" font-family="ui-monospace, Consolas, monospace" font-size="10" font-weight="700">
-        <rect x="0" y="0" width="64" height="28" rx="8" fill="#ffffff" fill-opacity="0.07"/><text x="32" y="18" text-anchor="middle" fill="#edf2f7">FOCUS</text>
-        <rect x="70" y="0" width="64" height="28" rx="8" fill="#ffffff" fill-opacity="0.07"/><text x="102" y="18" text-anchor="middle" fill="#edf2f7">SNIP</text>
-        <rect x="140" y="0" width="64" height="28" rx="8" fill="#ffffff" fill-opacity="0.07"/><text x="172" y="18" text-anchor="middle" fill="#edf2f7">TERM</text>
-        <rect x="210" y="0" width="64" height="28" rx="8" fill="#ffffff" fill-opacity="0.07"/><text x="242" y="18" text-anchor="middle" fill="#edf2f7">MUTE</text>
-        <rect x="280" y="0" width="64" height="28" rx="8" fill="#ffffff" fill-opacity="0.07"/><text x="312" y="18" text-anchor="middle" fill="#edf2f7">LOCK</text>
-        <rect x="350" y="0" width="66" height="28" rx="8" fill="#ffffff" fill-opacity="0.07"/><text x="383" y="18" text-anchor="middle" fill="#edf2f7">MON</text>
+      <!-- Pinned Tools Strip -->
+      <text x="16" y="240" fill="#989ca8" font-family="Segoe UI, sans-serif" font-size="10">★ Pinned Tools</text>
+      <g transform="translate(16, 248)" font-family="Segoe UI, sans-serif" font-size="10.5">
+        <rect x="0" y="0" width="119" height="30" rx="8" fill="#1c1c22"/><text x="59.5" y="19" text-anchor="middle" fill="#f2f3f5">Screen Snip</text>
+        <rect x="127" y="0" width="119" height="30" rx="8" fill="#1c1c22"/><text x="186.5" y="19" text-anchor="middle" fill="#f2f3f5">Color Picker</text>
+        <rect x="254" y="0" width="119" height="30" rx="8" fill="#1c1c22"/><text x="313.5" y="19" text-anchor="middle" fill="#f2f3f5">Terminal</text>
+        <rect x="381" y="0" width="119" height="30" rx="8" fill="#e8a0b2" fill-opacity="0.16" stroke="#e8a0b2" stroke-opacity="0.45"/><text x="440.5" y="19" text-anchor="middle" fill="#e8a0b2" font-weight="600">Keep Awake</text>
       </g>
     </g>
   </g>

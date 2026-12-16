@@ -1,63 +1,86 @@
 <div align="center">
 
-<img src="./assets/banner.svg" alt="cyber-island banner" width="100%" />
+<img src="./assets/banner.svg" alt="cyber-island v2.0.0 banner" width="100%" />
 
 <br /><br />
 
 [![Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&logo=rust&logoColor=white)](#)
 [![Windows 10 & 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)](#)
-[![Zero Electron](https://img.shields.io/badge/Electron-0%25-05ffa1?style=flat-square)](#)
+[![Zero Electron](https://img.shields.io/badge/Electron-0%25-6ee7b7?style=flat-square)](#)
+[![40 Native Features](https://img.shields.io/badge/features-40%20native-e8a0b2?style=flat-square)](#40-built-in-features)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
-[![Author](https://img.shields.io/badge/by-cyberpsychodev-ff2a6d?style=flat-square)](https://github.com/cyberpsychodev)
+[![Author](https://img.shields.io/badge/by-cyberpsychodev-a855f7?style=flat-square)](https://github.com/cyberpsychodev)
 
-**Ultra-fast native Rust Dynamic Island HUD for Windows 10 & 11 — 120 FPS spring physics, true per-pixel alpha glassmorphism, zero Electron, and 20 built-in power features — by [cyberpsychodev](https://github.com/cyberpsychodev).**
+**Ultra-fast native Rust Dynamic Island HUD for Windows 10 & 11 — minimal matte-obsidian UI, 120 FPS spring physics, `Ctrl+K` command palette & calculator, live CPU/RAM/Network/Disk telemetry, Color Picker, Scratchpad, Pomodoro & Stopwatch, and 40 native Win32 features in a `< 1 MB` single `.exe` — by [cyberpsychodev](https://github.com/cyberpsychodev).**
 
 </div>
 
 ---
 
-## Why cyber-island?
+## Design Philosophy (v2.0.0)
 
-Most desktop HUDs bundle a 200 MB Electron/Chromium runtime that eats 300 MB of RAM in the background. **`cyber-island`** is written in **100% native Rust** directly against the Win32 Layered Window API (`UpdateLayeredWindow` + `tiny-skia` + `fontdue`):
-
-- **Tiny single `.exe`** (~1–2 MB, zero DLLs, zero runtime installers)
-- **< 10ms cold start** and **< 1% idle CPU**
-- **True per-pixel alpha transparency** on **Windows 10 AND Windows 11**
-- **120 FPS critically-damped harmonic spring physics** for authentic elastic morphing
+No bloated 200 MB Electron shell. No noisy neon cyberpunk clutter.
+**`cyber-island v2.0`** uses a calm, matte-obsidian surface hierarchy (`#0D0D10` → `#141419` → `#1C1C22`) with `1px` neutral hairline borders, smooth area-fill telemetry curves, vector sliding toggle switches, pinned `★` quick tools, and restrained editorial accents (`Rift Rose`, `Obsidian Gold`, `Mint Slate`, `Monochrome`, `Iris Dusk`).
 
 ---
 
-## 20 Built-In Features
+## 40 Built-In Native Features
 
-1. **120 FPS Critically-Damped Spring Physics** — Silky elastic morphing between `Compact`, `Hover`, `Toast`, `Expanded`, and `Hidden` states.
-2. **True Per-Pixel Alpha Layered Window** — Borderless always-on-top rounded glass pill (`WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`), hidden from Taskbar & Alt-Tab.
-3. **Media Playback Controls** — Native Win32 Play/Pause, Next, and Previous track controls + automatic media window title detection (Spotify, YouTube, VLC, SoundCloud, Tidal).
-4. **Live Animated Audio Spectrum Visualizer** — Reactive equalizer bars inside both the compact pill and expanded Media Deck.
-5. **Real-Time CPU Telemetry & 30-Sample Sparkline** — Native Win32 `GetSystemTimes` delta tracking with a live glowing sparkline graph.
-6. **Real-Time RAM Telemetry & Usage Bar** — Native `GlobalMemoryStatusEx` displaying used/total GB and live load bar.
-7. **Battery & AC Charging Indicator** — Native `GetSystemPowerStatus` showing battery %, charging indicator (`+`), low-battery alert color, and desktop AC mode.
-8. **Mouse-Wheel Volume Control & Mute** — Scroll directly over the island to raise/lower Windows master volume, or middle-click to mute with instant Toast OSD.
-9. **Active Foreground App Awareness** — Detects your currently focused window cleanly.
-10. **Smart Fullscreen Auto-Hide (Gaming / Video Mode)** — Automatically hides the island whenever a fullscreen game or video covers the monitor.
-11. **Built-In Pomodoro / Focus Timer** — Start/Pause/`+5m`/Reset 25-minute focus sessions; live countdown stays visible right inside the compact pill.
-12. **Native Clipboard Vault (`WM_CLIPBOARDUPDATE`)** — Automatically captures your last 5 copied text snippets with a live `"Copied to Vault"` toast and 1-click re-copy.
-13. **Quick Action Dock** — 1-click `Focus`, `Snip (Win+Shift+S)`, `Terminal`, `Mute`, `Lock Screen`, and `Monitor Switch`.
-14. **Global Hotkey (`Ctrl + Alt + Space`)** — Expand or collapse the island from anywhere in Windows.
-15. **Precision Clock, Date & System Uptime** — Toggleable `HH:MM` / `HH:MM:SS` clock plus live `GetTickCount64` system uptime.
-16. **Multi-Monitor Support (`EnumDisplayMonitors`)** — Move the island across any connected display with 1 click.
-17. **5 Built-In Frosted-Glass Themes** — `Cyberpsychosis` (Cyan/Crimson), `Obsidian Glass`, `Emerald Matrix`, `Solar Amber`, and `Glacial Violet`.
-18. **Windows System Tray Icon & Context Menu** — Full tray integration (`Shell_NotifyIconW`) for quick toggling and clean exit.
-19. **Run at Windows Startup Toggle** — Native `HKCU\...\Run` Registry integration (no admin/UAC required).
-20. **Persistent Config & Magnetic Drag-to-Reposition** — Drag the island horizontally (magnetically snaps back to top-center within ±18px) and auto-saves settings to `%APPDATA%\cyber-island\config.json`.
+### Core HUD & Motion
+1. **120 FPS Critically-Damped Spring Physics** (`Compact`, `Hover`, `Toast`, `Eyedropper`, `Expanded`, `Hidden`)
+2. **True Per-Pixel Alpha Layered Window** (`UpdateLayeredWindow` on Windows 10 & 11, hidden from Taskbar & Alt-Tab)
+3. **Per-Monitor V2 DPI Awareness** (`SetProcessDpiAwarenessContext`) for crisp rendering at 100%–200% scaling
+4. **Smart Click-Outside Auto-Collapse** — Clicking anywhere outside the expanded island smoothly collapses it back to the pill
+5. **Magnetic Drag-to-Reposition** — Drag horizontally along the top edge; snaps magnetically to center within ±18px
+6. **Eco Mode (30 FPS vs 120 FPS)** — Toggleable low-power refresh rate to save battery & GPU/CPU cycles
+7. **5 Refined Matte-Obsidian Themes** — `Rift Rose`, `Obsidian Gold`, `Mint Slate`, `Monochrome`, `Iris Dusk`
+8. **Vector Sliding Pill Toggle Switches** — Clean animated-style ON/OFF switches in the Settings panel
+
+### Command Palette, Tools & Productivity
+9. **`Ctrl+K` / `/` Command Palette** — Search and execute any tool directly from the expanded header
+10. **Built-In Instant Calculator (`= <expr>`)** — Type `= (1920 * 1080) / 1000` in the search bar and press Enter to copy
+11. **Starred / Pinned Quick Tools (`★`)** — Star your top 4 favorite tools to pin them directly onto the Overview strip
+12. **Screen Color Picker / Eyedropper (`GetPixel`)** — Live `#RRGGBB` + RGB swatch under your cursor; click anywhere on screen to copy hex
+13. **Built-In Sticky Scratchpad (`Vault → Scratchpad`)** — Click to type instant persistent notes saved to `%APPDATA%\cyber-island\notes.txt`
+14. **Native Clipboard Vault (`WM_CLIPBOARDUPDATE`)** — Automatically captures your last 5 copied text snippets with 1-click restore
+15. **Quick Glyphs Bar** — 1-click copy for `→`, `✓`, `★`, `•`, `—`, `⌘`, `°`, `©`
+16. **Pomodoro Focus Timer** — 25m focus countdown visible even in the compact pill (`Start/Pause`, `+5m`, `Reset`)
+17. **Precision Stopwatch with Lap Recorder** — `MM:SS.d` stopwatch with live lap history
+18. **Keep Awake / Caffeine Mode (`SetThreadExecutionState`)** — Prevents Windows sleep & display timeout during long tasks
+19. **Do Not Disturb (DND)** — Silences floating clipboard & volume toasts
+20. **Quick System Power & Tool Launchers** — 1-click `Screen Snip (Win+Shift+S)`, `Terminal`, `Task Manager`, `Windows Settings`, `Sleep PC`, and `Lock Screen`
+
+### Live System Telemetry & Media
+21. **Real-Time CPU % + Smooth Area-Fill Gradient Curve** (`GetSystemTimes` 30-sample history)
+22. **Real-Time Network Download / Upload Speed (`↓ MB/s · ↑ KB/s`)** via native Win32 `GetIfTable2`
+23. **Real-Time RAM Usage (GB + Progress Track)** via `GlobalMemoryStatusEx`
+24. **Live `C:\` Disk Free Space Monitor** via `GetDiskFreeSpaceExW`
+25. **Battery % + AC Charging Status & Low-Battery Alert** via `GetSystemPowerStatus`
+26. **Media Transport Controls** (`Prev`, `Play / II`, `Next`) + active media window detection (Spotify, YouTube, VLC, SoundCloud, Tidal)
+27. **Live Animated Media Equalizer Bars**
+28. **Mouse-Wheel Master Volume Control** (scroll directly on the pill) + **Middle-Click Mute**
+29. **Active Foreground App Awareness** (`GetForegroundWindow`)
+30. **World Clock / Dual Timezone Chip** (`UTC`, `London`, `Berlin`, `Istanbul`, `New York`, `Tokyo`)
+31. **Precision Clock (`HH:MM` / `HH:MM:SS`), Date & Live System Uptime (`GetTickCount64`)**
+32. **Session Stats Tracker** (vaulted clips & completed focus sessions)
+
+### Windows Integration & Persistence
+33. **Smart Fullscreen Gaming / Video Auto-Hide**
+34. **Global Hotkey (`Ctrl + Alt + Space`)** (`RegisterHotKey`)
+35. **Multi-Monitor Enumeration & Switching** (`EnumDisplayMonitors`)
+36. **Windows System Tray Icon & Right-Click Menu** (`Shell_NotifyIconW`)
+37. **Run at Windows Startup Toggle** (`HKCU\...\Run` Registry, no UAC admin needed)
+38. **Persistent JSON Configuration** (`%APPDATA%\cyber-island\config.json`)
+39. **CLI Version Flag (`--version`)** for scripting & CI verification
+40. **Zero External Runtime Dependencies** — Single `< 1 MB` statically linked native `.exe`
 
 ---
 
-## Quick Start
+## Download & Run
 
-### Download Pre-Built Windows `.exe`
-Download **`cyber-island-v1.0.0-win-x64.exe`** from [Releases](https://github.com/cyberpsychodev/cyber-island/releases) and double-click to launch!
+Download **`cyber-island-v2.0.0-win-x64.exe`** from [Releases](https://github.com/cyberpsychodev/cyber-island/releases) and double-click to launch!
 
-### Build From Source
+Or build from source:
 ```bash
 git clone https://github.com/cyberpsychodev/cyber-island.git
 cd cyber-island
@@ -65,17 +88,6 @@ cargo test
 cargo build --release
 .\target\release\cyber-island.exe
 ```
-
-### Controls
-| Input | Action |
-|---|---|
-| **Hover** | Subtle elastic glance expansion |
-| **Left Click** | Expand interactive HUD |
-| **Drag Horizontally** | Reposition along top edge (snaps to center) |
-| **Mouse Wheel** | Master Volume Up / Down |
-| **Middle Click** | Mute / Unmute Audio |
-| **Right Click** | Quick Context Menu |
-| **`Ctrl + Alt + Space`** | Global Expand / Collapse Hotkey |
 
 ---
 

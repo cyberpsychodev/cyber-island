@@ -8,7 +8,9 @@ pub enum IslandMode {
     Hover,
     /// Temporary floating notification / volume / clipboard toast
     Toast,
-    /// Full interactive HUD panel (Media, Telemetry, Pomodoro, Clipboard, Quick Dock)
+    /// Live screen color picker swatch bar
+    Eyedropper,
+    /// Full Riftroam-inspired minimal matte-obsidian HUD panel
     Expanded,
     /// Smoothly collapsed out of sight when fullscreen gaming/video is active
     Hidden,
@@ -18,10 +20,11 @@ impl IslandMode {
     /// Target (width, height, corner_radius) in logical pixels.
     pub fn target_geometry(self) -> (f32, f32, f32) {
         match self {
-            IslandMode::Compact => (232.0, 36.0, 18.0),
-            IslandMode::Hover => (296.0, 42.0, 21.0),
-            IslandMode::Toast => (348.0, 52.0, 24.0),
-            IslandMode::Expanded => (476.0, 238.0, 28.0),
+            IslandMode::Compact => (236.0, 36.0, 18.0),
+            IslandMode::Hover => (312.0, 42.0, 21.0),
+            IslandMode::Toast => (360.0, 54.0, 22.0),
+            IslandMode::Eyedropper => (288.0, 48.0, 22.0),
+            IslandMode::Expanded => (536.0, 304.0, 24.0),
             IslandMode::Hidden => (90.0, 4.0, 2.0),
         }
     }
@@ -79,12 +82,12 @@ pub struct IslandPhysics {
 impl IslandPhysics {
     pub fn new(mode: IslandMode) -> Self {
         let (w, h, r) = mode.target_geometry();
-        // Slight under-damping (~0.86 damping ratio) gives authentic Apple Dynamic Island elastic bounce
+        // Smooth, refined Apple/Riftroam spring curve (minimal overshoot, crisp settle)
         Self {
-            width: Spring::new(w, 340.0, 29.0),
-            height: Spring::new(h, 340.0, 29.0),
-            radius: Spring::new(r, 320.0, 30.0),
-            opacity: Spring::new(1.0, 240.0, 28.0),
+            width: Spring::new(w, 360.0, 32.0),
+            height: Spring::new(h, 360.0, 32.0),
+            radius: Spring::new(r, 340.0, 32.0),
+            opacity: Spring::new(1.0, 260.0, 30.0),
         }
     }
 
@@ -96,7 +99,6 @@ impl IslandPhysics {
         self.opacity.set_target(if mode == IslandMode::Hidden { 0.0 } else { 1.0 });
     }
 
-    /// Returns `true` if any spring is still animating.
     pub fn step(&mut self, dt: f32) -> bool {
         let a = self.width.step(dt);
         let b = self.height.step(dt);

@@ -7,6 +7,7 @@
 //! - Multi-monitor enumeration (EnumDisplayMonitors)
 //! - System clock + date + uptime (GetLocalTime / GetTickCount64)
 
+use crate::extras::{format_world_clock, sample_disk_c, NetworkSampler};
 use std::collections::VecDeque;
 use std::mem::{size_of, zeroed};
 use windows_sys::Win32::Foundation::{BOOL, FILETIME, HWND, LPARAM, RECT};
@@ -42,6 +43,7 @@ impl MonitorRect {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SystemSnapshot {
     pub cpu_percent: f32,
@@ -49,6 +51,14 @@ pub struct SystemSnapshot {
     pub ram_percent: f32,
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
+    pub disk_free_gb: f32,
+    pub disk_total_gb: f32,
+    pub disk_used_pct: f32,
+    pub net_down_kbps: f32,
+    pub net_up_kbps: f32,
+    pub net_history: Vec<f32>,
+    pub world_tz_label: String,
+    pub world_tz_time: String,
     pub battery_percent: Option<u8>,
     pub is_charging: bool,
     pub time_str: String,
@@ -65,6 +75,8 @@ pub struct TelemetryCollector {
     prev_kernel: u64,
     prev_user: u64,
     cpu_ring: VecDeque<f32>,
+    net_ring: VecDeque<f32>,
+    net_sampler: NetworkSampler,
 }
 
 fn ft_to_u64(ft: FILETIME) -> u64 {
@@ -165,18 +177,22 @@ impl TelemetryCollector {
             GetSystemTimes(&mut idle, &mut kernel, &mut user);
         }
         let mut ring = VecDeque::with_capacity(32);
+        let mut net_ring = VecDeque::with_capacity(32);
         for _ in 0..30 {
             ring.push_back(0.0);
+            net_ring.push_back(0.0);
         }
         Self {
             prev_idle: ft_to_u64(idle),
             prev_kernel: ft_to_u64(kernel),
             prev_user: ft_to_u64(user),
             cpu_ring: ring,
+            net_ring,
+            net_sampler: NetworkSampler::new(),
         }
     }
 
-    pub fn sample(&mut self, own_hwnd: HWND) -> SystemSnapshot {
+    pub fn sample(&mut self, own_hwnd: HWND, tz_index: usize) -> SystemSnapshot {
         // 1. CPU delta
         let mut idle_ft: FILETIME = unsafe { zeroed() };
         let mut kernel_ft: FILETIME = unsafe { zeroed() };
@@ -291,12 +307,30 @@ impl TelemetryCollector {
             );
         }
 
+        // 7. Network throughput, Disk C:\ space, and World Clock
+        let (net_down_kbps, net_up_kbps) = self.net_sampler.sample();
+        let net_norm = ((net_down_kbps + net_up_kbps) / 50.0).clamp(0.0, 100.0);
+        if self.net_ring.len() >= 30 {
+            self.net_ring.pop_front();
+        }
+        self.net_ring.push_back(net_norm);
+        let (disk_free_gb, disk_total_gb, disk_used_pct) = sample_disk_c();
+        let (world_tz_label, world_tz_time) = format_world_clock(tz_index);
+
         SystemSnapshot {
             cpu_percent,
             cpu_history: self.cpu_ring.iter().copied().collect(),
             ram_percent: mem.dwMemoryLoad as f32,
             ram_used_gb: used_gb,
             ram_total_gb: total_gb,
+            disk_free_gb,
+            disk_total_gb,
+            disk_used_pct,
+            net_down_kbps,
+            net_up_kbps,
+            net_history: self.net_ring.iter().copied().collect(),
+            world_tz_label,
+            world_tz_time,
             battery_percent,
             is_charging,
             time_str,
