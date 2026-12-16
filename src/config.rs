@@ -1,0 +1,133 @@
+//! Persistent JSON configuration (%APPDATA%\cyber-island\config.json)
+//! and native Windows HKCU Run-at-Startup Registry management (no admin required).
+
+use crate::theme::ThemeKind;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub theme: ThemeKind,
+    pub monitor_index: usize,
+    pub top_margin: i32,
+    pub offset_x: i32,
+    pub fullscreen_auto_hide: bool,
+    pub show_seconds: bool,
+    pub pomodoro_minutes: u64,
+    pub run_at_startup: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: ThemeKind::Cyberpsychosis,
+            monitor_index: 0,
+            top_margin: 10,
+            offset_x: 0,
+            fullscreen_auto_hide: true,
+            show_seconds: false,
+            pomodoro_minutes: 25,
+            run_at_startup: false,
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn config_path() -> PathBuf {
+        let base = std::env::var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir());
+        base.join("cyber-island").join("config.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Ok(mut cfg) = serde_json::from_str::<Self>(&raw) {
+                cfg.run_at_startup = is_startup_enabled();
+                return cfg;
+            }
+        }
+        let mut def = Self::default();
+        def.run_at_startup = is_startup_enabled();
+        def
+    }
+
+    pub fn save(&self) {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, json);
+        }
+    }
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const VALUE_NAME: &str = "CyberIsland";
+
+pub fn is_startup_enabled() -> bool {
+    let subkey = to_wide(RUN_SUBKEY);
+    let name = to_wide(VALUE_NAME);
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return false;
+        }
+        let mut len: u32 = 0;
+        let exists = RegQueryValueExW(
+            hkey,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut len,
+        ) == 0;
+        RegCloseKey(hkey);
+        exists
+    }
+}
+
+pub fn set_startup_enabled(enable: bool) -> bool {
+    let subkey = to_wide(RUN_SUBKEY);
+    let name = to_wide(VALUE_NAME);
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey) != 0 {
+            return false;
+        }
+        let ok = if enable {
+            let exe = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.to_str().map(|s| format!("\"{}\"", s)))
+                .unwrap_or_default();
+            if exe.is_empty() {
+                false
+            } else {
+                let wide_val = to_wide(&exe);
+                RegSetValueExW(
+                    hkey,
+                    name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    wide_val.as_ptr() as *const u8,
+                    (wide_val.len() * 2) as u32,
+                ) == 0
+            }
+        } else {
+            RegDeleteValueW(hkey, name.as_ptr()) == 0
+        };
+        RegCloseKey(hkey);
+        ok
+    }
+}

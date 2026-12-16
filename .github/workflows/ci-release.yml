@@ -1,0 +1,29 @@
+name: CI & Windows Release Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build optimized native Windows release binary
+        run: cargo build --release
+
+      - name: Smoke-test compiled binary
+        run: .\target\release\cyber-island.exe --version
