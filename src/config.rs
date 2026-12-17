@@ -18,6 +18,9 @@ pub struct AppConfig {
     pub top_margin: i32,
     pub offset_x: i32,
     pub fullscreen_auto_hide: bool,
+    pub game_sleep_mode: bool,
+    pub minimal_pill: bool,
+    pub active_note_slot: usize,
     pub show_seconds: bool,
     pub pomodoro_minutes: u64,
     pub run_at_startup: bool,
@@ -40,6 +43,9 @@ impl Default for AppConfig {
             top_margin: 10,
             offset_x: 0,
             fullscreen_auto_hide: true,
+            game_sleep_mode: true,
+            minimal_pill: false,
+            active_note_slot: 0,
             show_seconds: false,
             pomodoro_minutes: 25,
             run_at_startup: false,
@@ -147,13 +153,22 @@ impl AppConfig {
         self.starred_tools.iter().any(|s| s == tool_id)
     }
 
-    pub fn load_notes() -> String {
-        fs::read_to_string(Self::notes_path())
-            .unwrap_or_else(|_| String::from("Quick scratchpad — type here anytime."))
+    pub fn notes_slot_path(slot: usize) -> PathBuf {
+        let idx = slot % 3;
+        if idx == 0 {
+            Self::app_dir().join("notes.txt")
+        } else {
+            Self::app_dir().join(format!("notes_{}.txt", idx + 1))
+        }
     }
 
-    pub fn save_notes(content: &str) {
-        let path = Self::notes_path();
+    pub fn load_note_slot(slot: usize) -> String {
+        fs::read_to_string(Self::notes_slot_path(slot))
+            .unwrap_or_else(|_| format!("Note {} — click here to type.", (slot % 3) + 1))
+    }
+
+    pub fn save_note_slot(slot: usize, content: &str) {
+        let path = Self::notes_slot_path(slot);
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }

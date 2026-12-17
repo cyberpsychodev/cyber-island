@@ -1,18 +1,24 @@
 [package]
 name = "cyber-island"
-version = "2.1.0"
+version = "3.0.0"
 edition = "2021"
 authors = ["cyberpsychodev"]
-description = "Ultra-fast native Rust Dynamic Island for Windows 10 & 11 — 8 high-contrast OLED-matte themes, zero-alloc 120 FPS persistent-DIB renderer, off-thread telemetry, Core Audio volume slider, Ctrl+Alt+K command palette, Always-On-Top window pin, Weather, and 52 native Win32 features — by cyberpsychodev"
+description = "God-tier native Rust Dynamic Island for Windows 10 & 11 — Live SMTC Media Deck (album art, live mini-video PiP, -30s/-10s/+10s/+30s & timeline scrubbing), true 0% CPU Game Sleep Mode, Mic Mute COM, live Ping, 8 OLED themes, and 62 native Win32 features — by cyberpsychodev"
 license = "MIT"
 repository = "https://github.com/cyberpsychodev/cyber-island"
-keywords = ["windows", "dynamic-island", "rust", "win32", "hud"]
+keywords = ["windows", "dynamic-island", "rust", "win32", "smtc", "hud"]
 
 [dependencies]
 tiny-skia = "0.11"
 fontdue = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+windows = { version = "0.58", features = [
+    "Foundation",
+    "Media_Control",
+    "Storage_Streams",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -24,6 +30,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Power",
+    "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_Shutdown",
     "Win32_System_SystemInformation",

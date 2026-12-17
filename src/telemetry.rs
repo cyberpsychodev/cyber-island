@@ -8,6 +8,7 @@
 //! - System clock + date + uptime (GetLocalTime / GetTickCount64)
 
 use crate::extras::{format_world_clock, sample_disk_c, NetworkSampler};
+use crate::gamemode::detect_active_game;
 use std::collections::VecDeque;
 use std::mem::{size_of, zeroed};
 use windows_sys::Win32::Foundation::{BOOL, FILETIME, HWND, LPARAM, RECT};
@@ -16,6 +17,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows_sys::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows_sys::Win32::System::SystemInformation::{
     GetLocalTime, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
@@ -69,6 +71,8 @@ pub struct SystemSnapshot {
     pub active_app: String,
     pub media_title: Option<String>,
     pub fullscreen_active: bool,
+    pub active_game: Option<String>,
+    pub process_count: usize,
 }
 
 pub struct TelemetryCollector {
@@ -321,6 +325,23 @@ impl TelemetryCollector {
         self.net_ring.push_back(net_norm);
         let (disk_free_gb, disk_total_gb, disk_used_pct) = sample_disk_c();
         let (world_tz_label, world_tz_time) = format_world_clock(tz_index);
+        let active_game = detect_active_game(own_hwnd, fullscreen_active);
+
+        // Live active OS process count via K32EnumProcesses
+        let mut pids = [0u32; 1024];
+        let mut bytes_returned: u32 = 0;
+        let process_count = if unsafe {
+            K32EnumProcesses(
+                pids.as_mut_ptr(),
+                (pids.len() * size_of::<u32>()) as u32,
+                &mut bytes_returned,
+            )
+        } != 0
+        {
+            (bytes_returned as usize) / size_of::<u32>()
+        } else {
+            0
+        };
 
         SystemSnapshot {
             cpu_percent,
@@ -345,6 +366,8 @@ impl TelemetryCollector {
             active_app,
             media_title,
             fullscreen_active,
+            active_game,
+            process_count,
         }
     }
 }

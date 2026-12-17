@@ -1,6 +1,8 @@
-//! cyber-island v2.1.0 — Ultra-fast native Rust Dynamic Island for Windows 10 & 11.
-//! Zero-allocation persistent-DIB 120 FPS renderer, off-thread Win32 telemetry,
-//! 8 high-contrast OLED-matte themes, Core Audio volume slider, and 52 native features.
+//! cyber-island v3.0.0 — God-Tier Native Rust Dynamic Island for Windows 10 & 11.
+//! - Real Windows SMTC Media Studio (Album Art, Live Mini-Video PiP, -30s/-10s/+10s/+30s & Scrubbing)
+//! - True 0.0% CPU Game Sleep Mode (auto-hides & halts render timer in games, auto-wakes on exit)
+//! - Core Audio Master Volume Slider + Mic Mute (`Ctrl+Alt+M`)
+//! - Zero-alloc persistent-DIB renderer, off-thread telemetry, 8 high-contrast OLED themes, and 62 native features.
 //! Crafted by cyberpsychodev.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -9,6 +11,8 @@ mod actions;
 mod audio;
 mod config;
 mod extras;
+mod gamemode;
+mod media;
 mod physics;
 mod pomodoro;
 mod powertools;
@@ -22,6 +26,8 @@ use crate::extras::{
     apply_keep_awake, eval_math, launch_task_manager, launch_windows_settings, sample_screen_color,
     trigger_sleep, Stopwatch, WORLD_ZONES,
 };
+use crate::gamemode::{capture_desktop_png, start_ping_watcher};
+use crate::media::{MediaCommand, MediaController, MediaSnapshot};
 use crate::physics::{IslandMode, IslandPhysics};
 use crate::pomodoro::PomodoroTimer;
 use crate::powertools::{
@@ -34,6 +40,7 @@ use crate::renderer::{
 use crate::telemetry::{enumerate_monitors, MonitorRect, SystemSnapshot, TelemetryCollector};
 use std::collections::VecDeque;
 use std::mem::{size_of, zeroed};
+use std::process::Command;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,22 +60,22 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, VK_BACK, VK_CONTROL,
-    VK_ESCAPE, VK_K, VK_LBUTTON, VK_RETURN, VK_SPACE, VK_T,
+    VK_ESCAPE, VK_K, VK_LBUTTON, VK_M, VK_RETURN, VK_SPACE, VK_T,
 };
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetWindowLongPtrW, LoadCursorW, LoadIconW, PeekMessageW,
-    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW,
-    CS_VREDRAW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, MF_SEPARATOR, MF_STRING,
-    MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, ULW_ALPHA, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND,
-    WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    DispatchMessageW, GetCursorPos, GetWindowLongPtrW, KillTimer, LoadCursorW, LoadIconW,
+    PeekMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
+    UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW,
+    IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, ULW_ALPHA, WM_APP,
+    WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONUP, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const CANVAS_W: u32 = 576;
@@ -79,25 +86,37 @@ const TIMER_POLL: usize = 2;
 const HOTKEY_TOGGLE_ID: i32 = 0xC7B3;
 const HOTKEY_SEARCH_ID: i32 = 0xC7B4;
 const HOTKEY_PIN_ID: i32 = 0xC7B5;
+const HOTKEY_MIC_ID: i32 = 0xC7B6;
 const WM_TRAY_ICON: u32 = WM_APP + 1;
 
 const MENU_TOGGLE: usize = 1001;
-const MENU_SEARCH: usize = 1002;
-const MENU_PIN: usize = 1003;
-const MENU_THEME: usize = 1004;
-const MENU_AWAKE: usize = 1005;
-const MENU_DND: usize = 1006;
-const MENU_AUTOHIDE: usize = 1007;
-const MENU_STARTUP: usize = 1008;
-const MENU_CENTER: usize = 1009;
-const MENU_EXIT: usize = 1010;
+const MENU_MEDIA: usize = 1002;
+const MENU_SEARCH: usize = 1003;
+const MENU_PIN: usize = 1004;
+const MENU_MIC: usize = 1005;
+const MENU_THEME: usize = 1006;
+const MENU_GAMESLEEP: usize = 1007;
+const MENU_AWAKE: usize = 1008;
+const MENU_DND: usize = 1009;
+const MENU_STARTUP: usize = 1010;
+const MENU_CENTER: usize = 1011;
+const MENU_EXIT: usize = 1012;
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Persistent reusable 32-bit premultiplied BGRA DIB surface.
-/// Eliminates CreateDIBSection / DeleteObject per frame for ultra-low RAM and 144Hz zero-jank presentation.
+fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
+    let t = s.trim();
+    if t.len() == 7 && t.starts_with('#') {
+        let r = u8::from_str_radix(&t[1..3], 16).ok()?;
+        let g = u8::from_str_radix(&t[3..5], 16).ok()?;
+        let b = u8::from_str_radix(&t[5..7], 16).ok()?;
+        return Some((r, g, b));
+    }
+    None
+}
+
 struct LayeredSurface {
     w: i32,
     h: i32,
@@ -116,15 +135,11 @@ impl LayeredSurface {
             bmi.bmiHeader = BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w as i32,
-                biHeight: -(h as i32), // top-down DIB
+                biHeight: -(h as i32),
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB,
-                biSizeImage: 0,
-                biXPelsPerMeter: 0,
-                biYPelsPerMeter: 0,
-                biClrUsed: 0,
-                biClrImportant: 0,
+                ..zeroed()
             };
             let mut bits: *mut core::ffi::c_void = null_mut();
             let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
@@ -188,13 +203,20 @@ struct AppState {
     shared_tz: Arc<AtomicUsize>,
     stop_flag: Arc<AtomicBool>,
     snapshot: SystemSnapshot,
+    media_ctrl: MediaController,
+    media: MediaSnapshot,
     audio: AudioControl,
     volume_pct: u8,
     volume_muted: bool,
+    mic_muted: bool,
+    ping_slot: Arc<Mutex<Option<u32>>>,
+    ping_ms: Option<u32>,
     weather_slot: Arc<Mutex<Option<String>>>,
     weather_cached: Option<String>,
     local_ip: String,
     last_caps_lock: bool,
+    game_sleeping: bool,
+    last_game_name: String,
     pomodoro: PomodoroTimer,
     stopwatch: Stopwatch,
     renderer: IslandRenderer,
@@ -205,6 +227,7 @@ struct AppState {
     toast_title: Option<String>,
     toast_sub: Option<String>,
     toast_progress: Option<f32>,
+    toast_swatch: Option<(u8, u8, u8)>,
     toast_until: Option<Instant>,
     eyedropper_rgb: (u8, u8, u8),
     eyedropper_hex: String,
@@ -231,14 +254,16 @@ impl AppState {
         title: impl Into<String>,
         sub: impl Into<String>,
         progress: Option<f32>,
+        swatch: Option<(u8, u8, u8)>,
         secs: u64,
     ) {
-        if self.config.dnd_mode {
+        if self.config.dnd_mode || self.game_sleeping {
             return;
         }
         self.toast_title = Some(title.into());
         self.toast_sub = Some(sub.into());
         self.toast_progress = progress;
+        self.toast_swatch = swatch;
         self.toast_until = Some(Instant::now() + Duration::from_secs(secs));
         self.dirty = true;
         if self.mode != IslandMode::Expanded && self.mode != IslandMode::Eyedropper {
@@ -261,10 +286,46 @@ impl AppState {
     }
 
     fn sync_frame_timer(&self) {
+        if self.game_sleeping {
+            unsafe {
+                KillTimer(self.hwnd, TIMER_FRAME);
+            }
+            return;
+        }
         let interval = if self.config.eco_mode { 33 } else { 7 };
         unsafe {
             SetTimer(self.hwnd, TIMER_FRAME, interval, None);
         }
+    }
+
+    fn enter_game_sleep(&mut self, game_name: String) {
+        if self.game_sleeping {
+            return;
+        }
+        self.game_sleeping = true;
+        self.last_game_name = game_name;
+        self.set_mode(IslandMode::Compact);
+        unsafe {
+            KillTimer(self.hwnd, TIMER_FRAME);
+            ShowWindow(self.hwnd, SW_HIDE);
+            SetTimer(self.hwnd, TIMER_POLL, 1500, None);
+        }
+    }
+
+    fn exit_game_sleep(&mut self) {
+        if !self.game_sleeping {
+            return;
+        }
+        self.game_sleeping = false;
+        let ended = self.last_game_name.clone();
+        unsafe {
+            SetTimer(self.hwnd, TIMER_POLL, 450, None);
+            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.reposition_window();
+        self.sync_frame_timer();
+        self.dirty = true;
+        self.show_toast("Island Awake", format!("Exited game ({})", ended), None, None, 3);
     }
 
     fn reposition_window(&self) {
@@ -299,17 +360,21 @@ impl AppState {
     }
 
     fn render_and_present(&mut self) {
+        if self.game_sleeping {
+            return;
+        }
+
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.05);
         self.last_frame = now;
 
-        // Expire temporary toasts
         if let Some(until) = self.toast_until {
             if now >= until {
                 self.toast_until = None;
                 self.toast_title = None;
                 self.toast_sub = None;
                 self.toast_progress = None;
+                self.toast_swatch = None;
                 self.dirty = true;
                 if self.mode == IslandMode::Toast {
                     self.set_mode(if self.hovered_pill {
@@ -321,15 +386,13 @@ impl AppState {
             }
         }
 
-        // Tick Pomodoro
         if self.pomodoro.tick() {
             self.config.stats_focus_sessions += 1;
             self.config.save();
             self.dirty = true;
-            self.show_toast("Focus session complete", "Nice work — take a short break.", None, 5);
+            self.show_toast("Focus session complete", "Nice work — take a short break.", None, None, 5);
         }
 
-        // CapsLock HUD detection (edge-triggered, zero overhead)
         let caps_now = is_caps_lock_on();
         if caps_now != self.last_caps_lock {
             self.last_caps_lock = caps_now;
@@ -337,15 +400,13 @@ impl AppState {
                 if caps_now { "Caps Lock ON" } else { "Caps Lock OFF" },
                 if caps_now { "Uppercase typing active" } else { "Normal case restored" },
                 None,
+                None,
                 2,
             );
         }
 
-        // Cursor position relative to island canvas
         let mut pt = POINT { x: 0, y: 0 };
-        unsafe {
-            GetCursorPos(&mut pt);
-        }
+        unsafe { GetCursorPos(&mut pt); }
         let idx = self.config.monitor_index % self.monitors.len().max(1);
         let mon = self.monitors[idx];
         let win_x = mon.left + (mon.width() - CANVAS_W as i32) / 2 + self.config.offset_x;
@@ -361,7 +422,6 @@ impl AppState {
             }
         }
 
-        // Eyedropper live sampling & click-to-copy
         if self.mode == IslandMode::Eyedropper {
             let (r, g, b, hex) = sample_screen_color(pt.x, pt.y);
             if (r, g, b) != self.eyedropper_rgb {
@@ -377,16 +437,14 @@ impl AppState {
                 self.last_clip_ignore = Some(hex.clone());
                 actions::write_clipboard_text(&hex);
                 self.set_mode(IslandMode::Compact);
-                self.show_toast("Color copied", format!("{} · RGB({}, {}, {})", hex, r, g, b), None, 3);
+                self.show_toast("Color copied", format!("{} · RGB({}, {}, {})", hex, r, g, b), None, Some((r, g, b)), 3);
             }
         }
 
-        // Reveal if mouse touches top screen edge while hidden
         if self.mode == IslandMode::Hidden && pt.y <= mon.top + 6 {
             self.set_mode(IslandMode::Compact);
         }
 
-        // Smart click-outside auto-collapse when Expanded
         let inside = self.is_point_inside_pill(self.mouse_x, self.mouse_y);
         if self.mode == IslandMode::Expanded && !inside && !self.dragging {
             let ready = self
@@ -411,7 +469,7 @@ impl AppState {
         let active_anim = self.physics.step(dt);
         let continuous = active_anim
             || self.stopwatch.running
-            || self.snapshot.media_title.is_some()
+            || (self.media.active && self.media.is_playing && (self.mode == IslandMode::Expanded || self.media.artwork.is_none()))
             || self.mode == IslandMode::Eyedropper;
 
         if !self.dirty && !continuous {
@@ -428,6 +486,7 @@ impl AppState {
             notes_text: &self.notes_text,
             physics: &self.physics,
             telemetry: &self.snapshot,
+            media: &self.media,
             pomodoro: &self.pomodoro,
             stopwatch: &self.stopwatch,
             config: &self.config,
@@ -435,8 +494,11 @@ impl AppState {
             toast_title: self.toast_title.as_deref(),
             toast_sub: self.toast_sub.as_deref(),
             toast_progress: self.toast_progress,
+            toast_swatch: self.toast_swatch,
             volume_pct: self.volume_pct,
             volume_muted: self.volume_muted,
+            mic_muted: self.mic_muted,
+            ping_ms: self.ping_ms,
             weather_str: self.weather_cached.as_deref(),
             local_ip: &self.local_ip,
             eyedropper_rgb: self.eyedropper_rgb,
@@ -457,6 +519,31 @@ impl AppState {
             self.snapshot = guard.clone();
             self.dirty = true;
         }
+
+        // True 0% CPU Game Sleep Mode transition
+        if self.config.game_sleep_mode {
+            if let Some(game) = self.snapshot.active_game.clone() {
+                self.enter_game_sleep(game);
+                return;
+            } else if self.game_sleeping {
+                self.exit_game_sleep();
+            }
+        } else if self.game_sleeping {
+            self.exit_game_sleep();
+        }
+
+        // Pull live SMTC Media snapshot (album art, video PiP, position, duration)
+        self.media = self.media_ctrl.get_snapshot();
+        if self.media.active {
+            self.dirty = true;
+        }
+
+        if let Ok(guard) = self.ping_slot.try_lock() {
+            if *guard != self.ping_ms {
+                self.ping_ms = *guard;
+                self.dirty = true;
+            }
+        }
         if let Ok(guard) = self.weather_slot.try_lock() {
             if *guard != self.weather_cached {
                 self.weather_cached = guard.clone();
@@ -470,11 +557,10 @@ impl AppState {
                 self.dirty = true;
             }
         }
-        if self.config.fullscreen_auto_hide && self.mode != IslandMode::Eyedropper {
-            if self.snapshot.fullscreen_active && self.mode != IslandMode::Hidden {
-                self.set_mode(IslandMode::Hidden);
-            } else if !self.snapshot.fullscreen_active && self.mode == IslandMode::Hidden {
-                self.set_mode(IslandMode::Compact);
+        if let Some(mm) = self.audio.is_mic_muted() {
+            if mm != self.mic_muted {
+                self.mic_muted = mm;
+                self.dirty = true;
             }
         }
     }
@@ -498,8 +584,24 @@ impl AppState {
                         if pinned { "Pinned Always-On-Top" } else { "Unpinned Window" },
                         title,
                         None,
+                        None,
                         3,
                     );
+                }
+            }
+            "mic" => {
+                self.handle_ui_action(UiAction::ToggleMicMute);
+            }
+            "snap" => {
+                self.set_mode(IslandMode::Compact);
+                unsafe { ShowWindow(self.hwnd, SW_HIDE); }
+                std::thread::sleep(Duration::from_millis(60));
+                let saved = capture_desktop_png();
+                unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); }
+                if let Some(name) = saved {
+                    self.show_toast("Screenshot Saved", format!("Desktop\\{}", name), None, None, 3);
+                } else {
+                    self.show_toast("Screenshot Failed", "Could not capture screen", None, None, 2);
                 }
             }
             "snip" => {
@@ -522,6 +624,7 @@ impl AppState {
                     "Keep Awake",
                     if self.config.keep_awake { "Display sleep prevented" } else { "Normal sleep restored" },
                     None,
+                    None,
                     2,
                 );
             }
@@ -531,7 +634,7 @@ impl AppState {
                 self.last_clip_ignore = Some(ip.clone());
                 actions::write_clipboard_text(&ip);
                 self.set_mode(IslandMode::Compact);
-                self.show_toast("Local LAN IP Copied", ip, None, 3);
+                self.show_toast("Local LAN IP Copied", ip, None, None, 3);
             }
             "recycle" => {
                 let ok = empty_recycle_bin();
@@ -539,6 +642,7 @@ impl AppState {
                 self.show_toast(
                     "Recycle Bin",
                     if ok { "Recycle Bin emptied cleanly" } else { "Already empty" },
+                    None,
                     None,
                     2,
                 );
@@ -584,11 +688,43 @@ impl AppState {
                 actions::write_clipboard_text(&val);
                 self.search_query.clear();
                 self.set_mode(IslandMode::Compact);
-                self.show_toast("Copied result", val, None, 2);
+                self.show_toast("Copied result", val, None, None, 2);
             }
-            UiAction::MediaPrev => actions::media_prev(),
-            UiAction::MediaPlayPause => actions::media_play_pause(),
-            UiAction::MediaNext => actions::media_next(),
+            UiAction::MediaPrev => {
+                if self.media.active {
+                    self.media_ctrl.send(MediaCommand::Prev);
+                } else {
+                    actions::media_prev();
+                }
+            }
+            UiAction::MediaPlayPause => {
+                if self.media.active {
+                    self.media_ctrl.send(MediaCommand::PlayPause);
+                } else {
+                    actions::media_play_pause();
+                }
+            }
+            UiAction::MediaNext => {
+                if self.media.active {
+                    self.media_ctrl.send(MediaCommand::Next);
+                } else {
+                    actions::media_next();
+                }
+            }
+            UiAction::MediaSeekRel(delta) => {
+                self.media_ctrl.send(MediaCommand::SeekRelativeSecs(delta));
+                self.media.position_secs = (self.media.current_position_secs() + delta as f64)
+                    .clamp(0.0, self.media.duration_secs.max(1.0));
+                self.media.sampled_at = Instant::now();
+            }
+            UiAction::MediaSeekRatio(pct) => {
+                let ratio = (pct as f64) / 100.0;
+                self.media_ctrl.send(MediaCommand::SeekToRatio(ratio));
+                if self.media.duration_secs > 0.0 {
+                    self.media.position_secs = self.media.duration_secs * ratio;
+                    self.media.sampled_at = Instant::now();
+                }
+            }
             UiAction::SetVolume(pct) => {
                 if self.audio.set_scalar(pct as f32 / 100.0) {
                     self.volume_pct = pct;
@@ -601,6 +737,18 @@ impl AppState {
                     self.volume_muted = muted;
                 } else {
                     actions::volume_mute();
+                }
+            }
+            UiAction::ToggleMicMute => {
+                if let Some(muted) = self.audio.toggle_mic_mute() {
+                    self.mic_muted = muted;
+                    self.show_toast(
+                        if muted { "Microphone Muted" } else { "Microphone Live" },
+                        if muted { "Capture device silenced" } else { "Microphone active" },
+                        None,
+                        None,
+                        2,
+                    );
                 }
             }
             UiAction::PomodoroToggle => self.pomodoro.toggle(),
@@ -617,29 +765,49 @@ impl AppState {
             UiAction::CopySymbol(sym) => {
                 self.last_clip_ignore = Some(sym.clone());
                 actions::write_clipboard_text(&sym);
-                self.show_toast("Copied glyph", sym, None, 2);
+                self.show_toast("Copied glyph", sym, None, None, 2);
             }
             UiAction::CopyClip(idx) => {
                 if let Some(txt) = self.clipboard_history.get(idx).cloned() {
                     self.last_clip_ignore = Some(txt.clone());
                     actions::write_clipboard_text(&txt);
-                    self.set_mode(IslandMode::Compact);
-                    self.show_toast("Restored from Vault", txt, None, 2);
+                    // Smart URL opener when clicking an https:// link in Vault!
+                    if txt.starts_with("https://") || txt.starts_with("http://") {
+                        let _ = Command::new("cmd").args(["/C", "start", "", &txt]).spawn();
+                        self.set_mode(IslandMode::Compact);
+                        self.show_toast("Opened URL", txt, None, None, 2);
+                    } else {
+                        self.set_mode(IslandMode::Compact);
+                        self.show_toast("Restored from Vault", txt, None, None, 2);
+                    }
                 }
             }
             UiAction::ClearClipboard => {
                 self.clipboard_history.clear();
                 self.save_clipboard_disk();
             }
+            UiAction::SelectNoteSlot(slot) => {
+                self.config.active_note_slot = slot % 3;
+                self.config.save();
+                self.notes_text = AppConfig::load_note_slot(self.config.active_note_slot);
+            }
             UiAction::CopyNotes => {
                 let txt = self.notes_text.clone();
                 self.last_clip_ignore = Some(txt.clone());
                 actions::write_clipboard_text(&txt);
-                self.show_toast("Scratchpad copied", "Note copied to clipboard", None, 2);
+                self.show_toast("Scratchpad copied", "Note copied to clipboard", None, None, 2);
             }
             UiAction::ClearNotes => {
                 self.notes_text.clear();
-                AppConfig::save_notes(&self.notes_text);
+                AppConfig::save_note_slot(self.config.active_note_slot, &self.notes_text);
+            }
+            UiAction::ToggleGameSleep => {
+                self.config.game_sleep_mode = !self.config.game_sleep_mode;
+                self.config.save();
+            }
+            UiAction::ToggleMinimalPill => {
+                self.config.minimal_pill = !self.config.minimal_pill;
+                self.config.save();
             }
             UiAction::ToggleFullscreenHide => {
                 self.config.fullscreen_auto_hide = !self.config.fullscreen_auto_hide;
@@ -709,7 +877,7 @@ fn add_tray_icon(hwnd: HWND) {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY_ICON;
         nid.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
-        let tip = to_wide("cyber-island v2.1 — Dynamic Island (cyberpsychodev)");
+        let tip = to_wide("cyber-island v3.0 — Dynamic Island (cyberpsychodev)");
         for (i, &ch) in tip.iter().take(nid.szTip.len() - 1).enumerate() {
             nid.szTip[i] = ch;
         }
@@ -735,12 +903,14 @@ fn show_tray_menu(hwnd: HWND, state: &AppState) {
             AppendMenuW(menu, MF_STRING, id, w.as_ptr());
         };
         append(MENU_TOGGLE, if state.mode == IslandMode::Expanded { "Collapse Island" } else { "Expand Island (Ctrl+Alt+Space)" });
+        append(MENU_MEDIA, "Open Media Studio");
         append(MENU_SEARCH, "Command Palette (Ctrl+Alt+K)");
-        append(MENU_PIN, "Pin Active Window On Top (Ctrl+Alt+T)");
+        append(MENU_PIN, "Pin Active Window (Ctrl+Alt+T)");
+        append(MENU_MIC, if state.mic_muted { "Unmute Mic (Ctrl+Alt+M)" } else { "Mute Mic (Ctrl+Alt+M)" });
         append(MENU_THEME, &format!("Next Theme ({})", state.config.theme.name()));
+        append(MENU_GAMESLEEP, if state.config.game_sleep_mode { "Game Sleep Mode: ON" } else { "Game Sleep Mode: OFF" });
         append(MENU_AWAKE, if state.config.keep_awake { "Keep Awake: ON" } else { "Keep Awake: OFF" });
         append(MENU_DND, if state.config.dnd_mode { "Do Not Disturb: ON" } else { "Do Not Disturb: OFF" });
-        append(MENU_AUTOHIDE, if state.config.fullscreen_auto_hide { "Fullscreen Auto-Hide: ON" } else { "Fullscreen Auto-Hide: OFF" });
         append(MENU_STARTUP, if state.config.run_at_startup { "Run at Startup: ON" } else { "Run at Startup: OFF" });
         append(MENU_CENTER, "Snap to Center");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -790,7 +960,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     state.search_query.pop();
                 } else if state.focus == FocusField::Notes {
                     state.notes_text.pop();
-                    AppConfig::save_notes(&state.notes_text);
+                    AppConfig::save_note_slot(state.config.active_note_slot, &state.notes_text);
                 }
             } else if vk == VK_RETURN {
                 if state.focus == FocusField::Search {
@@ -807,7 +977,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     }
                 } else if state.focus == FocusField::Notes {
                     state.notes_text.push('\n');
-                    AppConfig::save_notes(&state.notes_text);
+                    AppConfig::save_note_slot(state.config.active_note_slot, &state.notes_text);
                 }
             }
             0
@@ -823,7 +993,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     } else if state.focus == FocusField::Notes {
                         if state.notes_text.len() < 400 {
                             state.notes_text.push(ch);
-                            AppConfig::save_notes(&state.notes_text);
+                            AppConfig::save_note_slot(state.config.active_note_slot, &state.notes_text);
                         }
                     } else if state.mode == IslandMode::Expanded && ch == '/' {
                         state.focus = FocusField::Search;
@@ -887,11 +1057,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     if muted { "Audio Muted" } else { "Audio Unmuted" },
                     format!("{}%", vol),
                     Some(if muted { 0.0 } else { vol as f32 / 100.0 }),
+                    None,
                     2,
                 );
             } else {
                 actions::volume_mute();
-                state.show_toast("Audio", "Toggled mute", None, 2);
+                state.show_toast("Audio", "Toggled mute", None, None, 2);
             }
             0
         }
@@ -901,22 +1072,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if let Some((vol, muted)) = state.audio.step_volume(step) {
                 state.volume_pct = vol;
                 state.volume_muted = muted;
-                state.show_toast(
-                    "Volume",
-                    format!("{}%", vol),
-                    Some(vol as f32 / 100.0),
-                    2,
-                );
+                state.show_toast("Volume", format!("{}%", vol), Some(vol as f32 / 100.0), None, 2);
             } else if delta > 0 {
                 actions::volume_up();
-                state.show_toast("Volume Up", "Master volume increased", None, 2);
+                state.show_toast("Volume Up", "Master volume increased", None, None, 2);
             } else {
                 actions::volume_down();
-                state.show_toast("Volume Down", "Master volume decreased", None, 2);
+                state.show_toast("Volume Down", "Master volume decreased", None, None, 2);
             }
             0
         }
         WM_HOTKEY => {
+            if state.game_sleeping {
+                state.exit_game_sleep();
+            }
             match wparam as i32 {
                 HOTKEY_TOGGLE_ID => {
                     if state.mode == IslandMode::Expanded {
@@ -938,9 +1107,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                             if pinned { "Pinned Always-On-Top" } else { "Unpinned Window" },
                             title,
                             None,
+                            None,
                             3,
                         );
                     }
+                }
+                HOTKEY_MIC_ID => {
+                    state.handle_ui_action(UiAction::ToggleMicMute);
                 }
                 _ => {}
             }
@@ -960,7 +1133,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         state.config.stats_clips += 1;
                         state.config.save();
                         state.save_clipboard_disk();
-                        state.show_toast("Saved to Vault", trimmed, None, 2);
+
+                        // Smart clipboard toast: color swatch for #RRGGBB, math eval for =expr, URL hint for links
+                        if let Some(rgb) = parse_hex_color(&trimmed) {
+                            state.show_toast("Color Saved to Vault", trimmed, None, Some(rgb), 3);
+                        } else if let Some(val) = eval_math(&trimmed) {
+                            state.show_toast("Math Evaluated", format!("{}  →  {}", trimmed, val), None, None, 3);
+                        } else if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+                            state.show_toast("Link Saved · Click in Vault to Open", trimmed, None, None, 2);
+                        } else {
+                            state.show_toast("Saved to Vault", trimmed, None, None, 2);
+                        }
                     }
                 }
             }
@@ -971,6 +1154,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if ev == WM_RBUTTONUP {
                 show_tray_menu(hwnd, state);
             } else if ev == WM_LBUTTONUP {
+                if state.game_sleeping {
+                    state.exit_game_sleep();
+                }
                 if state.mode == IslandMode::Expanded {
                     state.set_mode(IslandMode::Compact);
                 } else {
@@ -983,6 +1169,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_COMMAND => {
             match wparam & 0xFFFF {
                 MENU_TOGGLE => {
+                    if state.game_sleeping { state.exit_game_sleep(); }
                     if state.mode == IslandMode::Expanded {
                         state.set_mode(IslandMode::Compact);
                     } else {
@@ -990,19 +1177,27 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         SetForegroundWindow(hwnd);
                     }
                 }
+                MENU_MEDIA => {
+                    if state.game_sleeping { state.exit_game_sleep(); }
+                    state.tab = ExpandedTab::Media;
+                    state.set_mode(IslandMode::Expanded);
+                    SetForegroundWindow(hwnd);
+                }
                 MENU_SEARCH => {
+                    if state.game_sleeping { state.exit_game_sleep(); }
                     state.set_mode(IslandMode::Expanded);
                     state.focus = FocusField::Search;
                     SetForegroundWindow(hwnd);
                 }
                 MENU_PIN => state.run_tool_by_id("pin"),
+                MENU_MIC => state.handle_ui_action(UiAction::ToggleMicMute),
                 MENU_THEME => {
                     let next = state.config.theme.next();
                     state.handle_ui_action(UiAction::SetTheme(next));
                 }
+                MENU_GAMESLEEP => state.handle_ui_action(UiAction::ToggleGameSleep),
                 MENU_AWAKE => state.handle_ui_action(UiAction::ToggleKeepAwake),
                 MENU_DND => state.handle_ui_action(UiAction::ToggleDnd),
-                MENU_AUTOHIDE => state.handle_ui_action(UiAction::ToggleFullscreenHide),
                 MENU_STARTUP => state.handle_ui_action(UiAction::ToggleStartup),
                 MENU_CENTER => state.handle_ui_action(UiAction::SnapCenter),
                 MENU_EXIT => {
@@ -1019,6 +1214,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             UnregisterHotKey(hwnd, HOTKEY_TOGGLE_ID);
             UnregisterHotKey(hwnd, HOTKEY_SEARCH_ID);
             UnregisterHotKey(hwnd, HOTKEY_PIN_ID);
+            UnregisterHotKey(hwnd, HOTKEY_MIC_ID);
             remove_tray_icon(hwnd);
             PostQuitMessage(0);
             0
@@ -1038,7 +1234,7 @@ fn main() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
         let hinstance = GetModuleHandleW(null());
-        let class_name = to_wide("CyberIslandWindowClassV2");
+        let class_name = to_wide("CyberIslandWindowClassV3");
 
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
@@ -1078,7 +1274,7 @@ fn main() {
         if config.keep_awake {
             apply_keep_awake(true);
         }
-        let notes_text = AppConfig::load_notes();
+        let notes_text = AppConfig::load_note_slot(config.active_note_slot);
         let saved_clips = AppConfig::load_clipboard();
         let mut clipboard_history = VecDeque::with_capacity(6);
         for item in saved_clips.into_iter().take(5) {
@@ -1092,7 +1288,6 @@ fn main() {
         let shared_tz = Arc::new(AtomicUsize::new(config.tz_index));
         let stop_flag = Arc::new(AtomicBool::new(false));
 
-        // Dedicated off-thread telemetry sampler so UI thread NEVER stalls on EnumWindows / iphlpapi!
         let bg_snap = Arc::clone(&shared_snapshot);
         let bg_tz = Arc::clone(&shared_tz);
         let bg_stop = Arc::clone(&stop_flag);
@@ -1100,7 +1295,7 @@ fn main() {
         std::thread::spawn(move || {
             let mut collector = initial_collector;
             while !bg_stop.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(900));
+                std::thread::sleep(Duration::from_millis(850));
                 if bg_stop.load(Ordering::Relaxed) {
                     break;
                 }
@@ -1112,8 +1307,11 @@ fn main() {
             }
         });
 
+        let media_ctrl = MediaController::start();
         let audio = AudioControl::new();
         let (volume_pct, volume_muted) = audio.get_state().unwrap_or((50, false));
+        let mic_muted = audio.is_mic_muted().unwrap_or(false);
+        let ping_slot = start_ping_watcher();
         let weather_slot = start_weather_watcher();
         let local_ip = local_lan_ip();
         let last_caps_lock = is_caps_lock_on();
@@ -1134,13 +1332,20 @@ fn main() {
             shared_tz,
             stop_flag,
             snapshot: initial_snapshot,
+            media_ctrl,
+            media: MediaSnapshot::default(),
             audio,
             volume_pct,
             volume_muted,
+            mic_muted,
+            ping_slot,
+            ping_ms: None,
             weather_slot,
             weather_cached: None,
             local_ip,
             last_caps_lock,
+            game_sleeping: false,
+            last_game_name: String::new(),
             pomodoro,
             stopwatch: Stopwatch::new(),
             renderer: IslandRenderer::new(CANVAS_W, CANVAS_H),
@@ -1151,6 +1356,7 @@ fn main() {
             toast_title: None,
             toast_sub: None,
             toast_progress: None,
+            toast_swatch: None,
             toast_until: None,
             eyedropper_rgb: (0, 0, 0),
             eyedropper_hex: String::from("#000000"),
@@ -1172,7 +1378,7 @@ fn main() {
         });
 
         app.reposition_window();
-        app.show_toast("cyber-island v2.1", "8 Themes · Zero-Alloc HUD · Ctrl+Alt+K", None, 3);
+        app.show_toast("cyber-island v3.0", "SMTC Media · Game Sleep · 62 Features", None, None, 3);
         app.render_and_present();
         app.sync_frame_timer();
 
@@ -1183,10 +1389,11 @@ fn main() {
         RegisterHotKey(hwnd, HOTKEY_TOGGLE_ID, MOD_CONTROL | MOD_ALT, VK_SPACE as u32);
         RegisterHotKey(hwnd, HOTKEY_SEARCH_ID, MOD_CONTROL | MOD_ALT, VK_K as u32);
         RegisterHotKey(hwnd, HOTKEY_PIN_ID, MOD_CONTROL | MOD_ALT, VK_T as u32);
+        RegisterHotKey(hwnd, HOTKEY_MIC_ID, MOD_CONTROL | MOD_ALT, VK_M as u32);
         AddClipboardFormatListener(hwnd);
 
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(hwnd, TIMER_POLL, 500, None);
+        SetTimer(hwnd, TIMER_POLL, 450, None);
 
         let mut msg: MSG = zeroed();
         loop {

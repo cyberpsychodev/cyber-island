@@ -4,6 +4,7 @@
 
 use crate::config::AppConfig;
 use crate::extras::{eval_math, format_rate, Stopwatch, QUICK_SYMBOLS};
+use crate::media::{format_media_time, MediaArtwork, MediaSnapshot};
 use crate::physics::{IslandMode, IslandPhysics};
 use crate::pomodoro::PomodoroTimer;
 use crate::powertools::QUICK_APPS;
@@ -21,6 +22,7 @@ use tiny_skia::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExpandedTab {
     Overview,
+    Media,
     Tools,
     Timers,
     Vault,
@@ -44,8 +46,11 @@ pub enum UiAction {
     MediaPrev,
     MediaPlayPause,
     MediaNext,
+    MediaSeekRel(i64),
+    MediaSeekRatio(u8), // 0..=100 percentage
     SetVolume(u8),
     ToggleMute,
+    ToggleMicMute,
     PomodoroToggle,
     PomodoroPlus5,
     PomodoroReset,
@@ -58,8 +63,11 @@ pub enum UiAction {
     CopySymbol(String),
     CopyClip(usize),
     ClearClipboard,
+    SelectNoteSlot(usize),
     CopyNotes,
     ClearNotes,
+    ToggleGameSleep,
+    ToggleMinimalPill,
     ToggleFullscreenHide,
     ToggleKeepAwake,
     ToggleDnd,
@@ -97,14 +105,14 @@ pub struct ToolDef {
 
 pub const ALL_TOOLS: [ToolDef; 10] = [
     ToolDef { id: "pin", label: "Pin Window", sub: "Always on top" },
+    ToolDef { id: "mic", label: "Mic Mute", sub: "Ctrl + Alt + M" },
+    ToolDef { id: "snap", label: "Snap PNG", sub: "Save to Desktop" },
     ToolDef { id: "snip", label: "Screen Snip", sub: "Win + Shift + S" },
     ToolDef { id: "picker", label: "Color Picker", sub: "Sample hex pixel" },
     ToolDef { id: "terminal", label: "Terminal", sub: "Open shell" },
     ToolDef { id: "awake", label: "Keep Awake", sub: "Prevent sleep" },
     ToolDef { id: "ip", label: "Copy Local IP", sub: "LAN IPv4 address" },
     ToolDef { id: "recycle", label: "Empty Trash", sub: "Clear recycle bin" },
-    ToolDef { id: "taskmgr", label: "Task Manager", sub: "System processes" },
-    ToolDef { id: "settings", label: "Win Settings", sub: "System prefs" },
     ToolDef { id: "lock", label: "Lock Screen", sub: "Secure desktop" },
 ];
 
@@ -116,6 +124,7 @@ pub struct RenderState<'a> {
     pub notes_text: &'a str,
     pub physics: &'a IslandPhysics,
     pub telemetry: &'a SystemSnapshot,
+    pub media: &'a MediaSnapshot,
     pub pomodoro: &'a PomodoroTimer,
     pub stopwatch: &'a Stopwatch,
     pub config: &'a AppConfig,
@@ -123,8 +132,11 @@ pub struct RenderState<'a> {
     pub toast_title: Option<&'a str>,
     pub toast_sub: Option<&'a str>,
     pub toast_progress: Option<f32>,
+    pub toast_swatch: Option<(u8, u8, u8)>,
     pub volume_pct: u8,
     pub volume_muted: bool,
+    pub mic_muted: bool,
+    pub ping_ms: Option<u32>,
     pub weather_str: Option<&'a str>,
     pub local_ip: &'a str,
     pub eyedropper_rgb: (u8, u8, u8),
@@ -275,15 +287,49 @@ impl IslandRenderer {
     ) {
         let cy = oy + h * 0.5;
 
-        // Left: calm status dot or 4 subtle equalizer bars when media is active
-        if state.telemetry.media_title.is_some() {
+        // Ultra-minimal pill mode option
+        if state.config.minimal_pill && state.mode == IslandMode::Compact {
+            let dot_col = if state.mic_muted {
+                pal.danger
+            } else if state.media.active && state.media.is_playing {
+                pal.accent
+            } else {
+                pal.positive
+            };
+            fill_rrect(pixmap, ox + 16.0, cy - 3.5, 7.0, 7.0, 3.5, dot_col);
+            let clock = if state.config.show_seconds { &state.telemetry.time_sec_str } else { &state.telemetry.time_str };
+            let cw = self.measure_text(&self.font_bold, 13.5, clock);
+            self.draw_text(pixmap, &self.font_bold, 13.5, ox + (w - cw) * 0.5, cy - 7.0, clock, pal.text);
+            if state.mic_muted {
+                let mw = self.measure_text(&self.font_mono, 10.0, "MIC");
+                self.draw_text(pixmap, &self.font_mono, 10.0, ox + w - mw - 16.0, cy - 5.0, "MIC", pal.danger);
+            }
+            return;
+        }
+
+        // Left: real mini album art / live video thumbnail if active media has visuals, else spectrum / dot
+        let active_thumb = if state.media.active {
+            if state.media.is_video {
+                state.media.live_video_frame.as_ref().or(state.media.artwork.as_ref())
+            } else {
+                state.media.artwork.as_ref()
+            }
+        } else {
+            None
+        };
+
+        if let Some(art) = active_thumb {
+            blit_rounded_rgba(pixmap, art, (ox + 11.0) as i32, (cy - 11.0) as i32, 22, 22, 6.0);
+        } else if state.media.active && state.media.is_playing {
             for i in 0..4 {
                 let phase = state.anim_time * 4.4 + (i as f32) * 1.1;
                 let bh = 4.0 + (phase.sin() * 0.5 + 0.5) * 9.0;
                 fill_rrect(pixmap, ox + 15.0 + (i as f32) * 4.0, cy - bh * 0.5, 2.2, bh, 1.1, pal.accent);
             }
         } else {
-            let dot_col = if state.config.dnd_mode {
+            let dot_col = if state.mic_muted {
+                pal.danger
+            } else if state.config.dnd_mode {
                 pal.text_dim
             } else if state.pomodoro.running || state.stopwatch.running {
                 pal.accent
@@ -295,23 +341,17 @@ impl IslandRenderer {
             fill_rrect(pixmap, ox + 15.0, cy - 3.5, 7.0, 7.0, 3.5, dot_col);
         }
 
-        // Left metric (Pomodoro > Stopwatch > CPU%)
-        let left_txt = if state.pomodoro.running {
-            state.pomodoro.formatted()
+        // Left metric (Pomodoro > Stopwatch > Mic Muted > CPU%)
+        let (left_txt, left_col) = if state.pomodoro.running {
+            (state.pomodoro.formatted(), pal.accent)
         } else if state.stopwatch.running {
-            state.stopwatch.formatted()
+            (state.stopwatch.formatted(), pal.accent)
+        } else if state.mic_muted {
+            ("MIC OFF".to_string(), pal.danger)
         } else {
-            format!("{:.0}%", state.telemetry.cpu_percent)
+            (format!("{:.0}%", state.telemetry.cpu_percent), pal.text_sub)
         };
-        self.draw_text(
-            pixmap,
-            &self.font_mono,
-            11.0,
-            ox + 36.0,
-            cy - 5.5,
-            &left_txt,
-            if state.pomodoro.running || state.stopwatch.running { pal.accent } else { pal.text_sub },
-        );
+        self.draw_text(pixmap, &self.font_mono, 10.5, ox + 39.0, cy - 5.5, &left_txt, left_col);
 
         // Center crisp clock
         let clock = if state.config.show_seconds {
@@ -322,24 +362,25 @@ impl IslandRenderer {
         let cw = self.measure_text(&self.font_bold, 13.5, clock);
         self.draw_text(pixmap, &self.font_bold, 13.5, ox + (w - cw) * 0.5, cy - 7.0, clock, pal.text);
 
-        // Right metric (Battery % or Network down speed if active or RAM %)
+        // Right metric (Battery % > Live Ping ms > Net > RAM %)
         let (right_txt, right_col) = if let Some(bat) = state.telemetry.battery_percent {
             let col = if bat <= 20 && !state.telemetry.is_charging { pal.danger } else { pal.positive };
             (format!("{}{}%", if state.telemetry.is_charging { "+" } else { "" }, bat), col)
-        } else if state.telemetry.net_down_kbps >= 120.0 {
-            (format_rate(state.telemetry.net_down_kbps), pal.accent)
+        } else if let Some(ms) = state.ping_ms {
+            let col = if ms > 120 { pal.warning } else { pal.positive };
+            (format!("{}ms", ms), col)
         } else {
             (format!("{:.0}%", state.telemetry.ram_percent), pal.text_sub)
         };
-        let rw = self.measure_text(&self.font_mono, 11.0, &right_txt);
-        self.draw_text(pixmap, &self.font_mono, 11.0, ox + w - rw - 15.0, cy - 5.5, &right_txt, right_col);
+        let rw = self.measure_text(&self.font_mono, 10.5, &right_txt);
+        self.draw_text(pixmap, &self.font_mono, 10.5, ox + w - rw - 15.0, cy - 5.5, &right_txt, right_col);
 
         if state.mode == IslandMode::Hover && w > 270.0 {
-            let sub = state
-                .telemetry
-                .media_title
-                .as_deref()
-                .unwrap_or(&state.telemetry.active_app);
+            let sub = if state.media.active {
+                state.media.title.as_str()
+            } else {
+                state.telemetry.active_app.as_str()
+            };
             let clipped = truncate_str(sub, 32);
             let sw = self.measure_text(&self.font_reg, 9.5, &clipped);
             self.draw_text(pixmap, &self.font_reg, 9.5, ox + (w - sw) * 0.5, oy + h - 11.5, &clipped, pal.text_dim);
@@ -356,17 +397,24 @@ impl IslandRenderer {
         pal: &ThemePalette,
         state: &RenderState<'_>,
     ) {
-        fill_rrect(pixmap, ox + 14.0, oy + 14.0, 3.0, h - 28.0, 1.5, pal.accent);
+        let mut text_x = ox + 26.0;
+        if let Some((sr, sg, sb)) = state.toast_swatch {
+            fill_rrect(pixmap, ox + 14.0, oy + 12.0, 26.0, h - 24.0, 7.0, Color::from_rgba8(sr, sg, sb, 255));
+            stroke_rrect(pixmap, ox + 14.0, oy + 12.0, 26.0, h - 24.0, 7.0, 1.0, pal.border_strong);
+            text_x = ox + 48.0;
+        } else {
+            fill_rrect(pixmap, ox + 14.0, oy + 14.0, 3.0, h - 28.0, 1.5, pal.accent);
+        }
         let title = state.toast_title.unwrap_or("Notice");
         let sub = state.toast_sub.unwrap_or("");
-        self.draw_text(pixmap, &self.font_bold, 12.5, ox + 26.0, oy + 10.0, title, pal.text);
+        self.draw_text(pixmap, &self.font_bold, 12.5, text_x, oy + 10.0, title, pal.text);
         if let Some(pct) = state.toast_progress {
             let bw = w - 88.0;
-            fill_rrect(pixmap, ox + 26.0, oy + 32.0, bw, 6.0, 3.0, pal.surface_2);
-            fill_rrect(pixmap, ox + 26.0, oy + 32.0, (bw * pct.clamp(0.0, 1.0)).max(4.0), 6.0, 3.0, pal.accent);
+            fill_rrect(pixmap, text_x, oy + 32.0, bw, 6.0, 3.0, pal.surface_2);
+            fill_rrect(pixmap, text_x, oy + 32.0, (bw * pct.clamp(0.0, 1.0)).max(4.0), 6.0, 3.0, pal.accent);
             self.draw_text(pixmap, &self.font_mono, 11.0, ox + w - 52.0, oy + 27.0, sub, pal.accent);
         } else {
-            self.draw_text(pixmap, &self.font_reg, 11.0, ox + 26.0, oy + 29.0, &truncate_str(sub, 44), pal.text_sub);
+            self.draw_text(pixmap, &self.font_reg, 11.0, text_x, oy + 29.0, &truncate_str(sub, 42), pal.text_sub);
         }
     }
 
@@ -455,27 +503,27 @@ impl IslandRenderer {
             return;
         }
 
-        // 2. Clean Segmented Tab Bar (5 tabs)
+        // 2. Clean Segmented Tab Bar (6 tabs including dedicated Media Studio!)
         let tabs = [
-            ("Overview", ExpandedTab::Overview),
-            ("Tools", ExpandedTab::Tools),
-            ("Timers", ExpandedTab::Timers),
-            ("Vault", ExpandedTab::Vault),
-            ("Settings", ExpandedTab::Settings),
+            ("Overview", ExpandedTab::Overview, 68.0),
+            ("Media", ExpandedTab::Media, 56.0),
+            ("Tools", ExpandedTab::Tools, 54.0),
+            ("Timers", ExpandedTab::Timers, 58.0),
+            ("Vault", ExpandedTab::Vault, 52.0),
+            ("Settings", ExpandedTab::Settings, 64.0),
         ];
         let tab_y = oy + 46.0;
         let mut tx = ox + 16.0;
-        for (lbl, id) in tabs {
-            let tw = 74.0;
+        for (lbl, id, tw) in tabs {
             let active = state.tab == id;
             self.draw_pill_btn(pixmap, tx, tab_y, tw, 24.0, lbl, active, pal, state, UiAction::SwitchTab(id), hits);
-            tx += tw + 6.0;
+            tx += tw + 5.0;
         }
 
         // Subtle right-aligned live date + clock
         let dt_lbl = format!("{} · {}", state.telemetry.date_str, state.telemetry.time_str);
         let dtw = self.measure_text(&self.font_mono, 10.0, &dt_lbl);
-        self.draw_text(pixmap, &self.font_mono, 10.0, ox + w - dtw - 18.0, tab_y + 6.5, &dt_lbl, pal.text_dim);
+        self.draw_text(pixmap, &self.font_mono, 10.0, ox + w - dtw - 16.0, tab_y + 6.5, &dt_lbl, pal.text_dim);
 
         // Subtle divider line
         fill_rrect(pixmap, ox + 16.0, oy + 77.0, w - 32.0, 1.0, 0.5, pal.border);
@@ -483,6 +531,7 @@ impl IslandRenderer {
         let body_y = oy + 86.0;
         match state.tab {
             ExpandedTab::Overview => self.draw_tab_overview(pixmap, ox, body_y, w, pal, state, hits),
+            ExpandedTab::Media => self.draw_tab_media(pixmap, ox, body_y, w, pal, state, hits),
             ExpandedTab::Tools => self.draw_tab_tools(pixmap, ox, body_y, w, pal, state, hits),
             ExpandedTab::Timers => self.draw_tab_timers(pixmap, ox, body_y, w, pal, state, hits),
             ExpandedTab::Vault => self.draw_tab_vault(pixmap, ox, body_y, w, pal, state, hits),
@@ -599,56 +648,77 @@ impl IslandRenderer {
         let card_w = (w - 32.0 - gap) * 0.5;
         let card_h = 136.0;
 
-        // Left Card: Media & Focus Context
+        // Left Card: Active Media Preview (Live Video PiP or Album Cover Art!)
         let lx = ox + 16.0;
         fill_rrect(pixmap, lx, y, card_w, card_h, 14.0, pal.surface_1);
         stroke_rrect(pixmap, lx, y, card_w, card_h, 14.0, 1.0, pal.border);
 
-        self.draw_text(pixmap, &self.font_reg, 10.0, lx + 14.0, y + 12.0, "Now Playing", pal.text_sub);
-        // Subtle 5-bar media indicator
-        for i in 0..5 {
-            let phase = state.anim_time * 4.2 + (i as f32) * 0.9;
-            let bh = if state.telemetry.media_title.is_some() {
-                3.5 + (phase.sin() * 0.5 + 0.5) * 9.0
+        let preview_art = if state.media.active {
+            if state.media.is_video {
+                state.media.live_video_frame.as_ref().or(state.media.artwork.as_ref())
             } else {
-                3.5
-            };
-            fill_rrect(pixmap, lx + card_w - 36.0 + (i as f32) * 4.2, y + 22.0 - bh, 2.2, bh, 1.1, pal.accent);
+                state.media.artwork.as_ref()
+            }
+        } else {
+            None
+        };
+
+        let mut text_left = lx + 14.0;
+        if let Some(art) = preview_art {
+            let (aw, ah) = if state.media.is_video { (66, 40) } else { (44, 44) };
+            blit_rounded_rgba(pixmap, art, (lx + 12.0) as i32, (y + 12.0) as i32, aw, ah, 8.0);
+            stroke_rrect(pixmap, lx + 12.0, y + 12.0, aw as f32, ah as f32, 8.0, 1.0, pal.border_strong);
+            hits.push(HitBox { x: lx + 12.0, y: y + 12.0, w: aw as f32, h: ah as f32, action: UiAction::SwitchTab(ExpandedTab::Media) });
+            text_left = lx + 18.0 + aw as f32;
         }
 
-        let track = state.telemetry.media_title.as_deref().unwrap_or("No active media");
-        self.draw_text(pixmap, &self.font_bold, 13.0, lx + 14.0, y + 32.0, &truncate_str(track, 26), pal.text);
-        self.draw_text(
-            pixmap,
-            &self.font_reg,
-            10.5,
-            lx + 14.0,
-            y + 52.0,
-            &format!("Active: {}", truncate_str(&state.telemetry.active_app, 24)),
-            pal.text_dim,
-        );
+        let badge = if state.media.active {
+            if state.media.is_video {
+                format!("VIDEO · {}", state.media.source_app)
+            } else {
+                format!("MUSIC · {}", state.media.source_app)
+            }
+        } else {
+            "Media Idle".to_string()
+        };
+        self.draw_text(pixmap, &self.font_mono, 9.0, text_left, y + 12.0, &badge, pal.accent);
+
+        let track = if state.media.active {
+            state.media.title.as_str()
+        } else {
+            state.telemetry.media_title.as_deref().unwrap_or("Nothing playing")
+        };
+        let max_ch = if preview_art.is_some() { 18 } else { 26 };
+        self.draw_text(pixmap, &self.font_bold, 12.0, text_left, y + 26.0, &truncate_str(track, max_ch), pal.text);
+
+        let sub_line = if state.media.active && !state.media.artist.is_empty() {
+            state.media.artist.as_str()
+        } else {
+            state.telemetry.active_app.as_str()
+        };
+        self.draw_text(pixmap, &self.font_reg, 10.0, text_left, y + 43.0, &truncate_str(sub_line, max_ch + 2), pal.text_dim);
 
         // World Clock + Live Weather inline chips
         let tz_txt = format!("{} {}", state.telemetry.world_tz_label, state.telemetry.world_tz_time);
-        self.draw_pill_btn(pixmap, lx + 14.0, y + 66.0, 106.0, 20.0, &tz_txt, false, pal, state, UiAction::CycleTimezone, hits);
+        self.draw_pill_btn(pixmap, lx + 12.0, y + 65.0, 102.0, 19.0, &tz_txt, false, pal, state, UiAction::CycleTimezone, hits);
         if let Some(wstr) = state.weather_str {
-            self.draw_text(pixmap, &self.font_mono, 9.5, lx + 126.0, y + 71.0, &truncate_str(wstr, 16), pal.text_sub);
+            self.draw_text(pixmap, &self.font_mono, 9.5, lx + 120.0, y + 70.0, &truncate_str(wstr, 16), pal.text_sub);
         }
 
         // Clickable Master Volume Slider (0-100% live Core Audio!)
-        let vol_y = y + 92.0;
+        let vol_y = y + 90.0;
         let vol_lbl = if state.volume_muted { "MUTE".to_string() } else { format!("{}%", state.volume_pct) };
-        self.draw_pill_btn(pixmap, lx + 14.0, vol_y - 3.0, 42.0, 16.0, &vol_lbl, state.volume_muted, pal, state, UiAction::ToggleMute, hits);
-        let vbar_x = lx + 62.0;
-        let vbar_w = card_w - 76.0;
-        fill_rrect(pixmap, vbar_x, vol_y + 2.0, vbar_w, 6.0, 3.0, pal.surface_2);
+        self.draw_pill_btn(pixmap, lx + 12.0, vol_y - 2.0, 40.0, 16.0, &vol_lbl, state.volume_muted, pal, state, UiAction::ToggleMute, hits);
+        let vbar_x = lx + 58.0;
+        let vbar_w = card_w - 72.0;
+        fill_rrect(pixmap, vbar_x, vol_y + 3.0, vbar_w, 5.5, 2.75, pal.surface_2);
         fill_rrect(
             pixmap,
             vbar_x,
-            vol_y + 2.0,
+            vol_y + 3.0,
             (vbar_w * (state.volume_pct as f32 / 100.0)).max(3.0),
-            6.0,
-            3.0,
+            5.5,
+            2.75,
             if state.volume_muted { pal.text_dim } else { pal.accent },
         );
         for step in 0..10u8 {
@@ -663,29 +733,44 @@ impl IslandRenderer {
             });
         }
 
-        // Media transport buttons
+        // Compact Media Transport Row (-10s | Prev | Play | Next | +10s)
         let my = y + 109.0;
-        self.draw_pill_btn(pixmap, lx + 14.0, my, 62.0, 21.0, "Prev", false, pal, state, UiAction::MediaPrev, hits);
-        self.draw_pill_btn(pixmap, lx + 82.0, my, 82.0, 21.0, "Play / II", true, pal, state, UiAction::MediaPlayPause, hits);
-        self.draw_pill_btn(pixmap, lx + 170.0, my, 62.0, 21.0, "Next", false, pal, state, UiAction::MediaNext, hits);
+        self.draw_pill_btn(pixmap, lx + 12.0, my, 36.0, 21.0, "-10", false, pal, state, UiAction::MediaSeekRel(-10), hits);
+        self.draw_pill_btn(pixmap, lx + 52.0, my, 36.0, 21.0, "<<", false, pal, state, UiAction::MediaPrev, hits);
+        self.draw_pill_btn(
+            pixmap,
+            lx + 92.0,
+            my,
+            60.0,
+            21.0,
+            if state.media.is_playing { "Pause" } else { "Play" },
+            true,
+            pal,
+            state,
+            UiAction::MediaPlayPause,
+            hits,
+        );
+        self.draw_pill_btn(pixmap, lx + 156.0, my, 36.0, 21.0, ">>", false, pal, state, UiAction::MediaNext, hits);
+        self.draw_pill_btn(pixmap, lx + 196.0, my, 36.0, 21.0, "+10", false, pal, state, UiAction::MediaSeekRel(10), hits);
 
-        // Right Card: Live Telemetry with Area-Fill Curve (Riftroam style!)
+        // Right Card: Live Telemetry with Area-Fill Curve + Ping + Processes
         let rx = lx + card_w + gap;
         fill_rrect(pixmap, rx, y, card_w, card_h, 14.0, pal.surface_1);
         stroke_rrect(pixmap, rx, y, card_w, card_h, 14.0, 1.0, pal.border);
 
+        let ping_badge = state.ping_ms.map(|m| format!(" · {}ms", m)).unwrap_or_default();
         self.draw_text(
             pixmap,
             &self.font_bold,
-            11.0,
+            10.5,
             rx + 14.0,
             y + 11.0,
-            &format!("CPU {:.0}%", state.telemetry.cpu_percent),
+            &format!("CPU {:.0}%{}", state.telemetry.cpu_percent, ping_badge),
             pal.text,
         );
         let net_txt = format!("↓ {}  ↑ {}", format_rate(state.telemetry.net_down_kbps), format_rate(state.telemetry.net_up_kbps));
-        let nw = self.measure_text(&self.font_mono, 9.5, &net_txt);
-        self.draw_text(pixmap, &self.font_mono, 9.5, rx + card_w - nw - 14.0, y + 12.5, &net_txt, pal.accent);
+        let nw = self.measure_text(&self.font_mono, 9.0, &net_txt);
+        self.draw_text(pixmap, &self.font_mono, 9.0, rx + card_w - nw - 12.0, y + 12.5, &net_txt, pal.accent);
 
         self.draw_area_curve(
             pixmap,
@@ -697,7 +782,6 @@ impl IslandRenderer {
             pal.accent,
         );
 
-        // RAM + Disk compact bars
         let ram_y = y + 80.0;
         self.draw_text(
             pixmap,
@@ -705,7 +789,7 @@ impl IslandRenderer {
             9.5,
             rx + 14.0,
             ram_y,
-            &format!("RAM {:.1}/{:.0} GB", state.telemetry.ram_used_gb, state.telemetry.ram_total_gb),
+            &format!("RAM {:.1}/{:.0} GB  ·  {} procs", state.telemetry.ram_used_gb, state.telemetry.ram_total_gb, state.telemetry.process_count),
             pal.text_sub,
         );
         fill_rrect(pixmap, rx + 14.0, ram_y + 14.0, card_w - 28.0, 5.0, 2.5, pal.surface_2);
@@ -748,7 +832,7 @@ impl IslandRenderer {
         let bw = (w - 32.0 - ((count - 1) as f32) * 8.0) / (count as f32);
         for (i, id) in state.config.starred_tools.iter().take(4).enumerate() {
             let label = ALL_TOOLS.iter().find(|t| t.id == id).map(|t| t.label).unwrap_or(id.as_str());
-            let active = id == "awake" && state.config.keep_awake;
+            let active = (id == "awake" && state.config.keep_awake) || (id == "mic" && state.mic_muted);
             self.draw_pill_btn(
                 pixmap,
                 ox + 16.0 + (i as f32) * (bw + 8.0),
@@ -763,6 +847,173 @@ impl IslandRenderer {
                 hits,
             );
         }
+    }
+
+    /// Dedicated Active Media Studio Tab:
+    /// - Shows LIVE Mini-Video PiP (118x68) for videos or High-Res Album Art (88x88) for music
+    /// - Dynamic border tint extracted from the active artwork's dominant color
+    /// - Clickable 20-step Scrubbing Seekbar (jump to any exact timestamp!)
+    /// - Full Transport Deck: -30s | -10s | Prev | Play/Pause | Next | +10s | +30s
+    /// - Integrated Volume Slider + Mic Mute toggle
+    fn draw_tab_media(
+        &self,
+        pixmap: &mut Pixmap,
+        ox: f32,
+        y: f32,
+        w: f32,
+        pal: &ThemePalette,
+        state: &RenderState<'_>,
+        hits: &mut Vec<HitBox>,
+    ) {
+        let card_x = ox + 16.0;
+        let card_w = w - 32.0;
+        let card_h = 198.0;
+
+        let visual = if state.media.is_video {
+            state.media.live_video_frame.as_ref().or(state.media.artwork.as_ref())
+        } else {
+            state.media.artwork.as_ref()
+        };
+
+        let border_col = if let Some(art) = visual {
+            let (dr, dg, db) = art.dominant_rgb;
+            Color::from_rgba8(dr, dg, db, 110)
+        } else {
+            pal.border
+        };
+
+        fill_rrect(pixmap, card_x, y, card_w, card_h, 16.0, pal.surface_1);
+        stroke_rrect(pixmap, card_x, y, card_w, card_h, 16.0, 1.2, border_col);
+
+        // Visual Preview Slot (Video 118x68 PiP OR Music 82x82 Album Cover)
+        let (vis_w, vis_h): (u32, u32) = if state.media.is_video { (124, 72) } else { (80, 80) };
+        let vx = card_x + 16.0;
+        let vy = y + 16.0;
+
+        if let Some(art) = visual {
+            blit_rounded_rgba(pixmap, art, vx as i32, vy as i32, vis_w, vis_h, 11.0);
+            stroke_rrect(pixmap, vx, vy, vis_w as f32, vis_h as f32, 11.0, 1.0, pal.border_strong);
+            if state.media.is_video && state.media.live_video_frame.is_some() {
+                fill_rrect(pixmap, vx + 6.0, vy + 6.0, 34.0, 14.0, 5.0, Color::from_rgba8(12, 12, 16, 210));
+                fill_rrect(pixmap, vx + 10.0, vy + 10.5, 5.0, 5.0, 2.5, pal.danger);
+                self.draw_text(pixmap, &self.font_mono, 8.5, vx + 18.0, vy + 8.5, "LIVE", pal.text);
+            }
+        } else {
+            fill_rrect(pixmap, vx, vy, vis_w as f32, vis_h as f32, 11.0, pal.surface_2);
+            stroke_rrect(pixmap, vx, vy, vis_w as f32, vis_h as f32, 11.0, 1.0, pal.border);
+            let ph = if state.media.is_video { "VIDEO" } else { "AUDIO" };
+            let pw = self.measure_text(&self.font_mono, 11.0, ph);
+            self.draw_text(
+                pixmap,
+                &self.font_mono,
+                11.0,
+                vx + (vis_w as f32 - pw) * 0.5,
+                vy + (vis_h as f32 - 11.0) * 0.5,
+                ph,
+                pal.text_dim,
+            );
+        }
+
+        // Track Metadata
+        let mx = vx + vis_w as f32 + 16.0;
+        let type_badge = if state.media.active {
+            if state.media.is_video {
+                format!("LIVE VIDEO  ·  {}", state.media.source_app)
+            } else {
+                format!("NOW PLAYING  ·  {}", state.media.source_app)
+            }
+        } else {
+            "NO ACTIVE MEDIA SESSION".to_string()
+        };
+        self.draw_text(pixmap, &self.font_mono, 9.5, mx, vy + 2.0, &type_badge, pal.accent);
+
+        let title = if state.media.active {
+            state.media.title.as_str()
+        } else {
+            "Play Spotify, YouTube, or VLC"
+        };
+        self.draw_text(pixmap, &self.font_bold, 15.0, mx, vy + 20.0, &truncate_str(title, 34), pal.text);
+
+        let artist = if state.media.active && !state.media.artist.is_empty() {
+            state.media.artist.as_str()
+        } else if state.media.active {
+            "Click timeline below to scrub anywhere"
+        } else {
+            "Album art & live mini-video appear automatically"
+        };
+        self.draw_text(pixmap, &self.font_reg, 11.5, mx, vy + 43.0, &truncate_str(artist, 40), pal.text_sub);
+
+        // Live Elapsed / Total Duration + Clickable Scrubbing Timeline Bar
+        let cur_secs = state.media.current_position_secs();
+        let dur_secs = state.media.duration_secs;
+        let pct = state.media.progress();
+
+        let scrub_y = y + 108.0;
+        let cur_txt = format_media_time(cur_secs);
+        let dur_txt = if dur_secs > 0.0 { format_media_time(dur_secs) } else { "--:--".to_string() };
+        self.draw_text(pixmap, &self.font_mono, 10.0, card_x + 16.0, scrub_y - 4.0, &cur_txt, pal.text_sub);
+        let dw = self.measure_text(&self.font_mono, 10.0, &dur_txt);
+        self.draw_text(pixmap, &self.font_mono, 10.0, card_x + card_w - dw - 16.0, scrub_y - 4.0, &dur_txt, pal.text_dim);
+
+        let bar_x = card_x + 62.0;
+        let bar_w = card_w - 124.0;
+        fill_rrect(pixmap, bar_x, scrub_y, bar_w, 7.0, 3.5, pal.surface_2);
+        let fill_w = (bar_w * pct).max(6.0);
+        fill_rrect(pixmap, bar_x, scrub_y, fill_w, 7.0, 3.5, pal.accent);
+        // Scrub thumb dot
+        fill_rrect(pixmap, (bar_x + fill_w - 5.5).clamp(bar_x, bar_x + bar_w - 11.0), scrub_y - 2.0, 11.0, 11.0, 5.5, pal.text);
+
+        // 20 fine-grained clickable scrub zones (jump to any exact time!)
+        for step in 0..20u8 {
+            let sw = bar_w / 20.0;
+            let target_pct = ((step as u16 * 100 + 50) / 20).min(100) as u8;
+            hits.push(HitBox {
+                x: bar_x + (step as f32) * sw,
+                y: scrub_y - 7.0,
+                w: sw,
+                h: 22.0,
+                action: UiAction::MediaSeekRatio(target_pct),
+            });
+        }
+
+        // Full Transport Deck: -30s | -10s | Prev | Play/Pause | Next | +10s | +30s
+        let ty = y + 128.0;
+        let btns: [(&str, f32, bool, UiAction); 7] = [
+            ("-30s", 54.0, false, UiAction::MediaSeekRel(-30)),
+            ("-10s", 54.0, false, UiAction::MediaSeekRel(-10)),
+            ("Prev", 54.0, false, UiAction::MediaPrev),
+            (if state.media.is_playing { "Pause" } else { "Play" }, 92.0, true, UiAction::MediaPlayPause),
+            ("Next", 54.0, false, UiAction::MediaNext),
+            ("+10s", 54.0, false, UiAction::MediaSeekRel(10)),
+            ("+30s", 54.0, false, UiAction::MediaSeekRel(30)),
+        ];
+        let total_bw: f32 = btns.iter().map(|b| b.1).sum::<f32>() + 6.0 * 7.0;
+        let mut bx = card_x + (card_w - total_bw) * 0.5;
+        for (lbl, bw, act_style, act) in btns {
+            self.draw_pill_btn(pixmap, bx, ty, bw, 27.0, lbl, act_style, pal, state, act, hits);
+            bx += bw + 7.0;
+        }
+
+        // Bottom Audio Row: Volume Slider + Mic Mute Toggle
+        let ay = y + 168.0;
+        let vol_lbl = if state.volume_muted { "MUTED".to_string() } else { format!("Vol {}%", state.volume_pct) };
+        self.draw_pill_btn(pixmap, card_x + 16.0, ay - 3.0, 66.0, 21.0, &vol_lbl, state.volume_muted, pal, state, UiAction::ToggleMute, hits);
+        let vx2 = card_x + 90.0;
+        let vw2 = card_w - 208.0;
+        fill_rrect(pixmap, vx2, ay + 4.0, vw2, 6.0, 3.0, pal.surface_2);
+        fill_rrect(pixmap, vx2, ay + 4.0, (vw2 * (state.volume_pct as f32 / 100.0)).max(4.0), 6.0, 3.0, pal.accent);
+        for step in 0..10u8 {
+            let sw = vw2 / 10.0;
+            hits.push(HitBox {
+                x: vx2 + (step as f32) * sw,
+                y: ay - 3.0,
+                w: sw,
+                h: 20.0,
+                action: UiAction::SetVolume(((step + 1) * 10).min(100)),
+            });
+        }
+        let mic_lbl = if state.mic_muted { "Mic: MUTED" } else { "Mic: LIVE" };
+        self.draw_pill_btn(pixmap, card_x + card_w - 108.0, ay - 3.0, 92.0, 21.0, mic_lbl, state.mic_muted, pal, state, UiAction::ToggleMicMute, hits);
     }
 
     fn draw_tab_tools(
@@ -1021,7 +1272,7 @@ impl IslandRenderer {
             }
         }
 
-        // Right: Live Sticky Scratchpad
+        // Right: Live 3-Slot Sticky Scratchpad
         let rx = lx + cw + gap;
         let notes_focused = state.focus == FocusField::Notes;
         fill_rrect(pixmap, rx, y, cw, ch, 14.0, pal.surface_1);
@@ -1029,12 +1280,28 @@ impl IslandRenderer {
         self.draw_text(
             pixmap,
             &self.font_bold,
-            11.5,
-            rx + 14.0,
+            11.0,
+            rx + 12.0,
             y + 12.0,
-            if notes_focused { "Scratchpad · Typing..." } else { "Scratchpad · Click to type" },
+            if notes_focused { "Typing..." } else { "Notes" },
             if notes_focused { pal.accent } else { pal.text },
         );
+        for slot in 0..3usize {
+            let sx = rx + cw - 114.0 + (slot as f32) * 35.0;
+            self.draw_pill_btn(
+                pixmap,
+                sx,
+                y + 9.0,
+                31.0,
+                18.0,
+                &format!("N{}", slot + 1),
+                state.config.active_note_slot % 3 == slot,
+                pal,
+                state,
+                UiAction::SelectNoteSlot(slot),
+                hits,
+            );
+        }
 
         // Render wrapped lines of scratchpad
         let mut cursor_y = y + 36.0;
@@ -1066,11 +1333,11 @@ impl IslandRenderer {
     ) {
         // 6 Riftroam-style Toggle Cards (2 columns × 3 rows)
         let toggles: [(&str, &str, bool, UiAction); 6] = [
-            ("Fullscreen Auto-Hide", "Hide in games & video", state.config.fullscreen_auto_hide, UiAction::ToggleFullscreenHide),
+            ("Game Sleep Mode", "0% CPU sleep while gaming", state.config.game_sleep_mode, UiAction::ToggleGameSleep),
+            ("Minimal Pill", "Ultra-clean compact clock", state.config.minimal_pill, UiAction::ToggleMinimalPill),
             ("Keep Awake", "Prevent display sleep", state.config.keep_awake, UiAction::ToggleKeepAwake),
             ("Do Not Disturb", "Silence floating toasts", state.config.dnd_mode, UiAction::ToggleDnd),
             ("Eco Mode (30 FPS)", "Lower idle GPU/CPU", state.config.eco_mode, UiAction::ToggleEcoMode),
-            ("Clock Seconds", "Show HH:MM:SS precision", state.config.show_seconds, UiAction::ToggleSeconds),
             ("Run at Startup", "Launch with Windows", state.config.run_at_startup, UiAction::ToggleStartup),
         ];
 
@@ -1134,7 +1401,7 @@ impl IslandRenderer {
             9.5,
             ox + 16.0,
             y + h - 106.0,
-            "v2.1.0 · Ctrl+Alt+Space · Ctrl+Alt+K Search · Ctrl+Alt+T Pin · cyberpsychodev",
+            "v3.0.0 · Ctrl+Alt+Space · +K Search · +T Pin · +M Mic · cyberpsychodev",
             pal.text_dim,
         );
     }
@@ -1399,4 +1666,68 @@ fn wrap_text(s: &str, max_cols: usize) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// Blit premultiplied RGBA artwork/video into a tiny-skia Pixmap with smooth rounded corners.
+fn blit_rounded_rgba(
+    pixmap: &mut Pixmap,
+    art: &MediaArtwork,
+    dst_x: i32,
+    dst_y: i32,
+    dst_w: u32,
+    dst_h: u32,
+    radius: f32,
+) {
+    if art.width == 0 || art.height == 0 || dst_w == 0 || dst_h == 0 {
+        return;
+    }
+    let pw = pixmap.width() as i32;
+    let ph = pixmap.height() as i32;
+    let data = pixmap.data_mut();
+    let r = radius.min(dst_w as f32 * 0.5).min(dst_h as f32 * 0.5);
+    let r2 = r * r;
+
+    for y in 0..dst_h {
+        let py = dst_y + y as i32;
+        if py < 0 || py >= ph {
+            continue;
+        }
+        let sy = ((y as u64 * art.height as u64) / dst_h as u64).min(art.height as u64 - 1) as u32;
+        for x in 0..dst_w {
+            let px = dst_x + x as i32;
+            if px < 0 || px >= pw {
+                continue;
+            }
+            // Fast analytic rounded-rect corner clip
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+            let dx = if fx < r {
+                r - fx
+            } else if fx > dst_w as f32 - r {
+                fx - (dst_w as f32 - r)
+            } else {
+                0.0
+            };
+            let dy = if fy < r {
+                r - fy
+            } else if fy > dst_h as f32 - r {
+                fy - (dst_h as f32 - r)
+            } else {
+                0.0
+            };
+            if dx > 0.0 && dy > 0.0 && (dx * dx + dy * dy) > r2 {
+                continue;
+            }
+
+            let sx = ((x as u64 * art.width as u64) / dst_w as u64).min(art.width as u64 - 1) as u32;
+            let sidx = ((sy * art.width + sx) * 4) as usize;
+            let didx = ((py * pw + px) * 4) as usize;
+            if sidx + 3 < art.rgba.len() && didx + 3 < data.len() {
+                data[didx] = art.rgba[sidx];
+                data[didx + 1] = art.rgba[sidx + 1];
+                data[didx + 2] = art.rgba[sidx + 2];
+                data[didx + 3] = 255;
+            }
+        }
+    }
 }

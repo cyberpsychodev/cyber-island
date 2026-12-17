@@ -7,8 +7,9 @@
 [![Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&logo=rust&logoColor=white)](#)
 [![Windows 10 & 11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)](#)
 [![Zero Electron](https://img.shields.io/badge/Electron-0%25-6ee7b7?style=flat-square)](#)
-[![52 Native Features](https://img.shields.io/badge/features-52%20native-f4a8bc?style=flat-square)](#52-built-in-native-features)
-[![8 OLED Themes](https://img.shields.io/badge/themes-8%20OLED-5eead4?style=flat-square)](#design--performance-v210)
+[![62 Native Features](https://img.shields.io/badge/features-62%20native-f4a8bc?style=flat-square)](#62-built-in-native-features)
+[![SMTC Media + Video PiP](https://img.shields.io/badge/SMTC-Album%20Art%20%26%20PiP-67e8f9?style=flat-square)](#whats-new-in-v300)
+[![8 OLED Themes](https://img.shields.io/badge/themes-8%20OLED-5eead4?style=flat-square)](#whats-new-in-v300)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 [![Author](https://img.shields.io/badge/by-cyberpsychodev-a855f7?style=flat-square)](https://github.com/cyberpsychodev)
 
@@ -18,18 +19,26 @@
 
 ---
 
-## Design & Performance (v2.1.0)
+## What's New in v3.0.0
 
-No bloated 200 MB Electron shell. No noisy neon cyberpunk clutter.
-**`cyber-island v2.1`** uses a **zero-allocation persistent-DIB rendering pipeline** + **off-thread Win32 telemetry worker** + **in-memory glyph cache**, delivering butter-smooth 120+ FPS springs with minimal RAM and `< 0.1%` idle CPU.
-
-- **8 High-Contrast OLED-Matte Themes:** `Rift Rose`, `Obsidian Gold`, `Arctic Ice`, `Emerald Mist`, `Monochrome`, `Iris Dusk`, `Crimson Ash`, `Cobalt Sand`
-- **Global Hotkeys:** `Ctrl+Alt+Space` (Expand/Collapse) · `Ctrl+Alt+K` (Instant Command Palette & Calculator) · `Ctrl+Alt+T` (Pin ANY Active Window Always-On-Top)
-- **Live Core Audio Volume Bar (`IAudioEndpointVolume`)**, **CapsLock HUD Toast**, **Non-Blocking Live Weather**, **Quick App Launcher** (`discord`, `spotify`, `chrome`, `vscode`, `explorer`, `calc`), **Timer Presets** (`1m/5m/15m/25m/45m`), **Empty Recycle Bin**, **Local LAN IP Copy**, **Opacity Control**, and **Persistent Clipboard Vault**.
+- **Live SMTC Media Studio (`Media` Tab + Compact Pill Artwork):**
+  - **Music (Spotify, Apple Music, Tidal, YouTube Music):** Automatically decodes real high-res **Album Cover Art** (`80×80` in Media Studio + `22×22` inside the Compact Pill) and tints the Media border with the cover's dominant color.
+  - **Video (YouTube, Twitch, VLC, Browser Players):** Captures a **LIVE mini-video preview (`124×72` PiP)** right inside the island with a `LIVE` indicator!
+  - **Exact Timeline Scrubbing & Seeking:** Live `01:24 / 03:45` timestamps, clickable **20-zone scrub bar** to jump to any timestamp, plus **`-30s`**, **`-10s`**, **`Prev`**, **`Play / Pause`**, **`Next`**, **`+10s`**, and **`+30s`** buttons!
+- **True 0.0% CPU Game Sleep Mode (`SHQueryUserNotificationState` + Game Process Detector):**
+  - Detects Direct3D fullscreen and Borderless Windowed games (Steam, Riot Games / Valorant / LoL, Epic, CS2, GTA, Cyberpunk, etc.), hides the window completely (`SW_HIDE`) and halts the render timer (`KillTimer`) for **zero FPS impact**, then wakes automatically the instant you exit or Alt-Tab out!
+- **10 Additional God-Tier Upgrades (62 Total Native Features):**
+  - **Microphone Mute COM (`Ctrl+Alt+M`)** + red `MIC OFF` indicator in the Compact Pill
+  - **Live Network Ping (`ms`)** & **Active OS Process Count (`K32EnumProcesses`)**
+  - **Direct Desktop PNG Screenshot (`Snap PNG`)**
+  - **3-Slot Persistent Scratchpad (`N1 / N2 / N3`)**
+  - **Smart Clipboard Actions** (live color swatch for `#RRGGBB`, auto math eval for `=expr`, 1-click browser open for `https://` links)
+  - **Minimal vs Rich Compact Pill Toggle**
+  - **8 High-Contrast OLED-Matte Themes** (`Rift Rose`, `Obsidian Gold`, `Arctic Ice`, `Emerald Mist`, `Monochrome`, `Iris Dusk`, `Crimson Ash`, `Cobalt Sand`)
 
 ---
 
-## 52 Built-In Native Features
+## 62 Built-In Native Features
 
 ### Core HUD & Motion
 1. **120 FPS Critically-Damped Spring Physics** (`Compact`, `Hover`, `Toast`, `Eyedropper`, `Expanded`, `Hidden`)
@@ -83,7 +92,7 @@ No bloated 200 MB Electron shell. No noisy neon cyberpunk clutter.
 
 ## Download & Run
 
-Download **`cyber-island-v2.1.0-win-x64.exe`** from [Releases](https://github.com/cyberpsychodev/cyber-island/releases) and double-click to launch!
+Download **`cyber-island-v3.0.0-win-x64.exe`** from [Releases](https://github.com/cyberpsychodev/cyber-island/releases) and double-click to launch!
 
 Or build from source:
 ```bash

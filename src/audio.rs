@@ -63,49 +63,79 @@ struct IAudioEndpointVolumeVtbl {
 
 pub struct AudioControl {
     endpoint: *mut c_void,
+    mic_endpoint: *mut c_void,
+}
+
+unsafe fn activate_endpoint(data_flow: u32) -> *mut c_void {
+    let mut enumerator: *mut c_void = null_mut();
+    let hr = CoCreateInstance(
+        &CLSID_MM_DEVICE_ENUMERATOR,
+        null_mut(),
+        CLSCTX_ALL,
+        &IID_IMM_DEVICE_ENUMERATOR,
+        &mut enumerator,
+    );
+    if hr < 0 || enumerator.is_null() {
+        return null_mut();
+    }
+    let enum_vtbl = &*(*(enumerator as *const *const IMMDeviceEnumeratorVtbl));
+    let mut device: *mut c_void = null_mut();
+    let hr2 = (enum_vtbl.get_default_audio_endpoint)(enumerator, data_flow, 0, &mut device);
+    (enum_vtbl.base.release)(enumerator);
+    if hr2 < 0 || device.is_null() {
+        return null_mut();
+    }
+    let dev_vtbl = &*(*(device as *const *const IMMDeviceVtbl));
+    let mut endpoint: *mut c_void = null_mut();
+    let hr3 = (dev_vtbl.activate)(
+        device,
+        &IID_IAUDIO_ENDPOINT_VOLUME,
+        CLSCTX_ALL,
+        null_mut(),
+        &mut endpoint,
+    );
+    (dev_vtbl.base.release)(device);
+    if hr3 < 0 {
+        return null_mut();
+    }
+    endpoint
 }
 
 impl AudioControl {
     pub fn new() -> Self {
         unsafe {
             CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED as u32);
-            let mut enumerator: *mut c_void = null_mut();
-            let hr = CoCreateInstance(
-                &CLSID_MM_DEVICE_ENUMERATOR,
-                null_mut(),
-                CLSCTX_ALL,
-                &IID_IMM_DEVICE_ENUMERATOR,
-                &mut enumerator,
-            );
-            if hr < 0 || enumerator.is_null() {
-                return Self { endpoint: null_mut() };
+            // eRender = 0 (Speakers), eCapture = 1 (Microphone)
+            let endpoint = activate_endpoint(0);
+            let mic_endpoint = activate_endpoint(1);
+            Self {
+                endpoint,
+                mic_endpoint,
             }
-
-            let enum_vtbl = &*(*(enumerator as *const *const IMMDeviceEnumeratorVtbl));
-            let mut device: *mut c_void = null_mut();
-            // eRender = 0, eConsole = 0
-            let hr2 = (enum_vtbl.get_default_audio_endpoint)(enumerator, 0, 0, &mut device);
-            (enum_vtbl.base.release)(enumerator);
-            if hr2 < 0 || device.is_null() {
-                return Self { endpoint: null_mut() };
-            }
-
-            let dev_vtbl = &*(*(device as *const *const IMMDeviceVtbl));
-            let mut endpoint: *mut c_void = null_mut();
-            let hr3 = (dev_vtbl.activate)(
-                device,
-                &IID_IAUDIO_ENDPOINT_VOLUME,
-                CLSCTX_ALL,
-                null_mut(),
-                &mut endpoint,
-            );
-            (dev_vtbl.base.release)(device);
-            if hr3 < 0 || endpoint.is_null() {
-                return Self { endpoint: null_mut() };
-            }
-
-            Self { endpoint }
         }
+    }
+
+    pub fn is_mic_muted(&self) -> Option<bool> {
+        if self.mic_endpoint.is_null() {
+            return None;
+        }
+        unsafe {
+            let vtbl = &*(*(self.mic_endpoint as *const *const IAudioEndpointVolumeVtbl));
+            let mut muted: i32 = 0;
+            if (vtbl.get_mute)(self.mic_endpoint, &mut muted) < 0 {
+                return None;
+            }
+            Some(muted != 0)
+        }
+    }
+
+    pub fn toggle_mic_mute(&self) -> Option<bool> {
+        let cur = self.is_mic_muted()?;
+        unsafe {
+            let vtbl = &*(*(self.mic_endpoint as *const *const IAudioEndpointVolumeVtbl));
+            let _ = (vtbl.set_mute)(self.mic_endpoint, if cur { 0 } else { 1 }, std::ptr::null());
+        }
+        Some(!cur)
     }
 
     /// Returns `(volume_percent_0_to_100, is_muted)`.
@@ -163,10 +193,14 @@ impl AudioControl {
 
 impl Drop for AudioControl {
     fn drop(&mut self) {
-        if !self.endpoint.is_null() {
-            unsafe {
+        unsafe {
+            if !self.endpoint.is_null() {
                 let vtbl = &*(*(self.endpoint as *const *const IAudioEndpointVolumeVtbl));
                 (vtbl.base.release)(self.endpoint);
+            }
+            if !self.mic_endpoint.is_null() {
+                let vtbl = &*(*(self.mic_endpoint as *const *const IAudioEndpointVolumeVtbl));
+                (vtbl.base.release)(self.mic_endpoint);
             }
         }
     }
